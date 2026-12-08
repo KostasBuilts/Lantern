@@ -3,11 +3,13 @@ import { readFileSync, watch } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
+import { validateSettings } from "./validate.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const CONFIG_DIR = join(here, "..", "config");
+export const CONFIG_DIR = process.env.LANTERN_CONFIG_DIR || join(here, "..", "config");
 
-const state = { indicators: {}, policy: {}, domainIndex: new Map(), sanctioned: new Set() };
+// error: the last problem found in a YAML file ({ file, message, at }), shown on the dashboard.
+const state = { indicators: {}, policy: {}, domainIndex: new Map(), sanctioned: new Set(), error: null };
 
 function buildDomainIndex(indicators) {
   const idx = new Map();
@@ -17,14 +19,44 @@ function buildDomainIndex(indicators) {
   return idx;
 }
 
+class ConfigError extends Error { constructor(file, message) { super(`${file}: ${message}`); this.file = file; this.detail = message; } }
+
 function loadOne(name) {
-  return YAML.parse(readFileSync(join(CONFIG_DIR, name), "utf8"));
+  let doc;
+  try { doc = YAML.parse(readFileSync(join(CONFIG_DIR, name), "utf8")); }
+  catch (e) {                                       // YAML errors name the line and column
+    const hint = /\t/.test(e.message) || /tab/i.test(e.message) ? "use spaces, not tabs"
+      : "check the spaces at the start of that line: each level is indented 2 spaces more than its parent, and items in a list start with \"- \"";
+    throw new ConfigError(name, `${e.message.split("\n")[0].replace(/:$/, "")}. Hint: ${hint}. Or make the change on the Policy page.`);
+  }
+  if (doc != null && (typeof doc !== "object" || Array.isArray(doc))) throw new ConfigError(name, "must be a list of settings (key: value)");
+  return doc || {};
 }
 
+// Read and check all files; nothing changes unless all of them are fine.
+function readAll() {
+  const indicators = loadOne("indicators.yaml"), policy = loadOne("policy.yaml"), directory = loadOne("directory.yaml");
+  const { errors } = validateSettings({ policy, indicators });
+  if (errors.length) {
+    const e = errors[0], file = e.path.startsWith("categories") || e.path === "sanctioned" ? "indicators.yaml" : "policy.yaml";
+    throw new ConfigError(file, `${e.path} ${e.message}` + (errors.length > 1 ? ` (and ${errors.length - 1} more)` : ""));
+  }
+  if (directory.users !== undefined && !Array.isArray(directory.users)) throw new ConfigError("directory.yaml", "users must be a list");
+  return { indicators, policy, directory };
+}
+
+// At startup a broken file stops Lantern with a clear message; later, a broken edit is reported
+// and the last good version stays in force.
 export function loadConfig() {
-  state.indicators = loadOne("indicators.yaml");
-  state.policy = loadOne("policy.yaml");
-  state.directory = loadOne("directory.yaml") || {};
+  apply(readAll());
+  state.error = null;
+  return state;
+}
+
+function apply({ indicators, policy, directory }) {
+  state.indicators = indicators;
+  state.policy = policy;
+  state.directory = directory;
   state.domainIndex = buildDomainIndex(state.indicators);
   state.sanctioned = new Set((state.indicators.sanctioned || []).map((d) => d.toLowerCase()));
   state.people = new Map();
@@ -32,7 +64,6 @@ export function loadConfig() {
     state.people.set(p.user, p);
     for (const ip of p.ips || []) state.people.set(ip, p);
   }
-  return state;
 }
 
 // Sensor events carry an IP, gateway events a username: both resolve to a person + team.
@@ -41,8 +72,8 @@ export function identify(userOrIp) {
   return p ? { user: p.user, team: p.team } : { user: userOrIp, team: "unassigned" };
 }
 
-export function isApprovedModel(model) {
-  const list = state.policy.approved_models || [];
+export function isApprovedModel(model, policy = state.policy) {
+  const list = policy.approved_models || [];
   const m = String(model || "").toLowerCase();
   return list.some((a) => m === a.toLowerCase() || m.startsWith(a.toLowerCase() + "-"));
 }
@@ -73,18 +104,24 @@ export function isSanctioned(host) {
 
 export const config = state;
 
+export function reloadConfig() {
+  try {
+    loadConfig();
+    return true;
+  } catch (err) {
+    state.error = { file: err.file || "config", message: err.detail || err.message, at: new Date().toISOString() };
+    console.error(`[config] not applied, keeping the last good version: ${err.message}`);
+    return false;
+  }
+}
+
 export function watchConfig(onChange) {
+  let timer;
   try {
     watch(CONFIG_DIR, { persistent: false }, (_e, file) => {
-      if (file && file.endsWith(".yaml")) {
-        try {
-          loadConfig();
-          onChange?.();
-          console.log(`[config] reloaded (${file})`);
-        } catch (err) {
-          console.error("[config] reload failed:", err.message);
-        }
-      }
+      if (!file || !file.endsWith(".yaml")) return;
+      clearTimeout(timer);                         // editors write in several steps: wait until they finish
+      timer = setTimeout(() => { if (reloadConfig()) { onChange?.(); console.log(`[config] reloaded (${file})`); } }, 200);
     });
   } catch {
     /* watch is best-effort */

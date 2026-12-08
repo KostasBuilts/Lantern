@@ -6,9 +6,9 @@ COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev
 COPY backend/ ./
 COPY public/ /app/public/
-COPY config/ /app/config/
-RUN mkdir -p /data && chown node:node /data
+COPY --chown=node:node config/ /app/config/
+RUN mkdir -p /data /secrets && chown node:node /data /secrets
 USER node
 EXPOSE 8080
 HEALTHCHECK CMD node -e "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["node", "server.js"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "server.js"]

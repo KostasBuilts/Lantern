@@ -1,6 +1,6 @@
 {
   "name": "lantern-backend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "server.js",
@@ -9,7 +9,9 @@
   },
   "scripts": {
     "start": "node server.js",
-    "eval": "node eval.js"
+    "eval": "node eval.js",
+    "test": "node --test \"test/*.test.js\"",
+    "admin": "node admin.js"
   },
   "dependencies": {
     "express": "^5.3.0",

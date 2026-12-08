@@ -1,11 +1,15 @@
 # Lantern policy. Thresholds, risk ratings and the action per risk level.
-# The backend hot-reloads this file; GET /api/policy exposes the agent-facing slice.
+# Easiest way to change it: the Policy page in the dashboard (http://localhost:8080/policy.html),
+# which validates every value and keeps the comments in this file.
+# Editing by hand also works: the backend hot-reloads this file. If a change has a mistake
+# (for example wrong indentation), the dashboard shows the error and Lantern keeps the last good version.
 
 stream_score_threshold: 0.70     # a flow at/above this, to a non-sanctioned host, is AI
 risk_window_hours: 24            # rolling window for per-user risk
 risk_saturation: 100             # weight sum that maps to ~63/100 (saturating curve)
 risk_at_risk: 50                 # a user at/above this score counts as "at risk"
 dedup_window_seconds: 300        # one alert per user/app/reason in this window
+retention_days: 90               # events and alerts older than this are deleted
 
 # ---- risk-based enforcement (gateway) ----
 # Final risk = max(rule risk, LLM risk); the LLM can raise risk, never lower it.
@@ -23,8 +27,12 @@ data_risk:                       # rule risk when the detectors find this data t
   AFM: 55                        # Greek tax id
   PHONE: 55                      # Greek or international phone number
   ADDRESS: 55                    # street address
-  PERSON: 50                     # name after a cue: "my client ...", "Mr ...", "κ. ..."
+  PERSON: 50                     # a person's name (Greek, Greeklish or international)
+  CLIENT: 60                     # a client name: from sensitive_terms, or a company after "client"
+  PROJECT: 60                    # an internal project name from sensitive_terms
+  CONFIDENTIAL: 60               # the text is marked confidential / internal / unreleased
   EMAIL: 45                      # below redact on its own; redacted when the LLM rates the prompt pii
+  ORG: 45                        # a company name ("Globex Corp", "Acme SA")
 unapproved_model_bonus: 25       # added when the prompt targets a model not listed below
 
 llm_category_risk:               # risk for the category the LLM assigns to a prompt's content
@@ -37,6 +45,13 @@ llm_category_risk:               # risk for the category the LLM assigns to a pr
   credentials: 90
   prompt_injection: 90
   shadow_ai: 25
+
+sensitive_terms:                 # always redacted (whole words, any case); the type sets the risk via data_risk
+  CLIENT: [Acme, Globex, Initech]
+  PROJECT: []
+  PERSON: []
+
+allowed_terms: []                # never redacted as a name, e.g. public figures or product names
 
 approved_models:                 # models employees may use through the gateway
   - gpt-4o-mini
@@ -70,4 +85,4 @@ tiers:                           # network/endpoint event class -> recommended a
 override_allowed: [redact, warn]    # user may proceed after a typed justification
 
 # Policy version. Bump when rules change so agents can tell they are stale.
-version: 2
+version: 3

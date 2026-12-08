@@ -61,6 +61,44 @@ export function initDb() {
       ack       INTEGER DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS ix_alerts_ts ON alerts(ts);
+
+    -- Sign-in accounts. role: user (AI gateway only) < analyst (dashboard) < admin (policy, accounts).
+    CREATE TABLE IF NOT EXISTS accounts (
+      username    TEXT PRIMARY KEY,
+      role        TEXT NOT NULL,
+      team        TEXT,
+      pw_hash     TEXT NOT NULL,
+      must_change INTEGER NOT NULL DEFAULT 0,   -- temporary password: change it at next sign-in
+      disabled    INTEGER NOT NULL DEFAULT 0,
+      created     TEXT NOT NULL,
+      last_login  TEXT
+    );
+    -- Only SHA-256 hashes of session tokens and API keys are stored.
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      username   TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
+      created    TEXT NOT NULL,
+      expires    TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      username  TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
+      key_hash  TEXT NOT NULL UNIQUE,
+      prefix    TEXT NOT NULL,                  -- first characters, to recognise a key in the list
+      label     TEXT,
+      created   TEXT NOT NULL,
+      last_used TEXT
+    );
+    -- Who changed what: sign-ins, accounts, keys, policy.
+    CREATE TABLE IF NOT EXISTS audit (
+      id     INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts     TEXT NOT NULL,
+      actor  TEXT,
+      action TEXT NOT NULL,
+      target TEXT,
+      detail TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_audit_ts ON audit(ts);
   `);
   // Databases created before team/risk existed: add the columns (fails harmlessly if present).
   for (const sql of ["ALTER TABLE events ADD COLUMN team TEXT", "ALTER TABLE events ADD COLUMN risk INTEGER DEFAULT 0",
@@ -89,3 +127,19 @@ export function prepare() {
   return S;
 }
 export function stmts() { return S; }
+
+// Delete events and alerts older than the retention period, and expired sessions.
+export function purgeOld(retentionDays) {
+  const now = new Date().toISOString();
+  db.prepare(`DELETE FROM sessions WHERE expires < ?`).run(now);
+  if (!(retentionDays > 0)) return;
+  const cutoff = new Date(Date.now() - retentionDays * 86400_000).toISOString();
+  const e = db.prepare(`DELETE FROM events WHERE ts < ?`).run(cutoff).changes;
+  const a = db.prepare(`DELETE FROM alerts WHERE ts < ?`).run(cutoff).changes;
+  if (e || a) console.log(`[retention] deleted ${e} events and ${a} alerts older than ${retentionDays} days`);
+}
+
+export function audit(actor, action, target = null, detail = null) {
+  db.prepare(`INSERT INTO audit (ts, actor, action, target, detail) VALUES (?,?,?,?,?)`)
+    .run(new Date().toISOString(), actor ?? null, action, target, detail == null ? null : JSON.stringify(detail));
+}

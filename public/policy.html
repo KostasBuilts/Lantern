@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lantern — Policy</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='13' r='6' fill='%23e8833a'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="lamp" viewBox="0 0 24 24" aria-hidden="true">
+        <defs><radialGradient id="g" cx="50%" cy="55%" r="55%">
+          <stop offset="0%" stop-color="#ffd9a8"/><stop offset="55%" stop-color="#e8833a"/><stop offset="100%" stop-color="#b85e1f"/>
+        </radialGradient></defs>
+        <path d="M9 2h6v2h-1v1.2A7 7 0 0 1 19 12v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a7 7 0 0 1 5-6.8V4H9V2z" fill="none" stroke="#8a99ab" stroke-width="1.2"/>
+        <circle cx="12" cy="13" r="4.6" fill="url(#g)"/>
+      </svg>
+      <div>
+        <div class="name">Lantern</div>
+        <div class="sub">Policy</div>
+      </div>
+    </div>
+    <nav class="nav" aria-label="Pages">
+      <a href="/" data-role="analyst">Dashboard</a>
+      <a href="/gateway.html">AI Gateway</a>
+      <a href="/policy.html" data-role="analyst" aria-current="page">Policy</a>
+      <a href="/users.html" data-role="admin">Users</a>
+    </nav>
+    <div class="spacer"></div>
+    <span class="pill" id="versionPill">policy v–</span>
+    <div class="user-menu" id="userMenu"></div>
+    <button class="icon-btn" id="themeBtn" title="Toggle light / dark" aria-label="Toggle theme">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+    </button>
+  </header>
+
+  <main class="policy">
+    <div class="banner hidden" id="configBanner" role="alert"></div>
+    <div class="banner info hidden" id="readonlyNote">You can look at the policy and try prompts against it. Only admins can change it.</div>
+
+    <div class="policy-grid">
+      <div class="policy-form" id="form">
+        <section class="card">
+          <div class="head"><h2>What happens to a prompt</h2></div>
+          <p class="help">Every prompt gets a risk score from 0 to 100. The score decides the action.</p>
+          <div class="scale" id="scale"></div>
+          <div class="fields three">
+            <div class="field" data-path="risk_actions.warn"></div>
+            <div class="field" data-path="risk_actions.redact"></div>
+            <div class="field" data-path="risk_actions.block"></div>
+          </div>
+          <div class="err" data-err="risk_actions"></div>
+          <div class="fields two">
+            <div class="field" data-path="injection_action"></div>
+            <div class="field" data-path="unapproved_model_bonus"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Approved AI models</h2></div>
+          <p class="help">Employees may use these through the gateway. Any other model adds the extra risk set above.
+            A name also covers its versions: <code>qwen2.5</code> covers <code>qwen2.5-7b</code>.</p>
+          <div class="field" data-path="approved_models"></div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Names to protect</h2></div>
+          <p class="help">Lantern finds people's names, company names, IDs and keys by itself. Add the names it can't know:
+            your clients, internal projects, key people. One per line; any capitalisation matches.</p>
+          <div class="fields two">
+            <div class="field" data-path="sensitive_terms.CLIENT"></div>
+            <div class="field" data-path="sensitive_terms.PROJECT"></div>
+            <div class="field" data-path="sensitive_terms.PERSON"></div>
+            <div class="field" data-path="allowed_terms"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Risk of each kind of data</h2></div>
+          <p class="help">When the checks find this in a prompt, the prompt's risk is at least this score.
+            The tag shows the action that score leads to on its own.</p>
+          <div class="field" data-path="data_risk"></div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Risk of each topic the AI recognises</h2></div>
+          <p class="help">The local AI model reads the prompt (with sensitive values already removed) and picks one topic.
+            It can raise a prompt's risk, never lower it.</p>
+          <div class="field" data-path="llm_category_risk"></div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>AI services Lantern recognises</h2></div>
+          <p class="help">Traffic through the proxy to these domains is reported as shadow AI. One domain per line;
+            a domain also covers its subdomains. Pasting a full web address is fine.</p>
+          <div class="field" data-path="sanctioned"></div>
+          <div id="categories" class="fields two"></div>
+          <div class="inline-form" id="addCategoryRow">
+            <label class="sr-only" for="newCategory">New category</label>
+            <input id="newCategory" placeholder="new category, e.g. coding_assistant" maxlength="30" />
+            <button class="ghost-btn" type="button" id="addCategory">Add category</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Risk rating of AI tools</h2></div>
+          <p class="help">The rating shown in the dashboard's AI app inventory, by kind of tool.</p>
+          <div class="field" data-path="category_risk"></div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Monitoring</h2></div>
+          <div class="fields two">
+            <div class="field" data-path="stream_score_threshold"></div>
+            <div class="field" data-path="dedup_window_seconds"></div>
+            <div class="field" data-path="risk_window_hours"></div>
+            <div class="field" data-path="risk_at_risk"></div>
+            <div class="field" data-path="retention_days"></div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="policy-side">
+        <section class="card">
+          <div class="head"><h2>Try a prompt</h2></div>
+          <p class="help">Checks a prompt with the settings on this page, saved or not. Rules only: nothing is stored or sent.</p>
+          <label class="sr-only" for="tryText">Prompt</label>
+          <textarea id="tryText" rows="4" placeholder="e.g. Email our client Contoso about Maria Georgiou's invoice"></textarea>
+          <div class="inline-form">
+            <label class="sr-only" for="tryModel">Model</label>
+            <select id="tryModel"></select>
+            <button class="ghost-btn" type="button" id="tryBtn">Try</button>
+          </div>
+          <div id="tryResult" class="try-result" aria-live="polite"></div>
+        </section>
+        <section class="card">
+          <div class="head"><h2>Change history</h2></div>
+          <div id="history" class="history"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <div class="savebar" id="savebar">
+    <span id="dirty" class="muted">No unsaved changes</span>
+    <span class="err" id="saveErr" role="alert"></span>
+    <div class="spacer" style="flex:1"></div>
+    <button class="ghost-btn" type="button" id="discard" disabled>Discard</button>
+    <button class="primary-btn" type="button" id="save" disabled>Save changes</button>
+  </div>
+
+  <script src="/policy.js" type="module"></script>
+</body>
+</html>

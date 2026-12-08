@@ -1,11 +1,14 @@
-// Lantern detector library (JS port of the tested Python reference).
-// scan(text) -> [Hit]; redact(text) -> { text, mapping }.
+// Lantern detector library: checksum-validated IDs, secrets, contact details, addresses,
+// company and person names, and admin-defined terms.
+// scan(text) -> [Hit]; redact(text) -> { text, mapping }; createRedactor() for a whole conversation.
 // Raw values never leave: a Hit carries a mask + hash for logs, not the value.
 import { createHash } from "node:crypto";
+import { config } from "./config.js";
+import { norm, firstName, surnameShape, isCommonSurname, nameKeys, matchesKeys, NOT_SURNAME, PARTICLES } from "./names.js";
 
 function sha16(s) { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
 function mask(raw, type) {
-  if (type === "PERSON" || type === "ADDRESS") return raw[0] + "***";      // the tail of a name would leak it
+  if (["PERSON", "ADDRESS", "ORG", "CLIENT", "PROJECT"].includes(type)) return raw[0] + "***";   // the tail would leak it
   if (type === "EMAIL") return "***@" + raw.split("@")[1];
   return "****" + raw.replace(/\s/g, "").slice(-4);
 }
@@ -78,9 +81,8 @@ const RE_TOKEN = /[A-Za-z0-9+/=_-]{24,}/g;
 const RE_9 = /(?<!\d)\d{9}(?!\d)/g;
 const RE_11 = /(?<!\d)\d{11}(?!\d)/g;
 
-// Personal data without a checksum: contact details, street addresses, and names
-// that follow a cue ("my client ...", "Mr ...", "κ. ..."). The LLM judges context,
-// but only what these find can be redacted.
+// Personal data without a checksum: contact details, street addresses, company and person names.
+// Only what these find can be redacted; the LLM judges context on top.
 const RE_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const RE_PHONE = [
   /(?<![\d+])(?:(?:\+|00)30[ -]?)?(?:69\d|2\d\d)[ -]?\d{3}[ -]?\d{4}(?!\d)/g,             // Greek mobile / landline
@@ -94,78 +96,229 @@ const RE_ADDRESS = [
   new RegExp(`(?<!\\p{L})((?:${W}\\s+){1,3})${STREET}\\.?\\s+\\d{1,4}[a-zα-ω]?(?![\\p{L}\\d])`, "giu"),         // Ermou Str 24
   new RegExp(`(?<!\\p{L})(?:odos|οδός|οδ\\.|λεωφ\\.|λεωφόρος)\\s+((?:${W}\\s+){1,3})\\d{1,4}(?![\\p{L}\\d])`, "giu"), // οδός Ερμού 24
 ];
-const RE_PERSON = /(?<!\p{L})(?:(?:my|our|your|his|her|their)\s+(?:client|customer|patient|tenant|colleague|employee|lawyer|doctor)|(?:client|customer|patient|employee)\s*:|mrs?\.?|ms\.?|named|name(?:\s*(?:is|:))?|κ(?:ος|α)?\.|πελάτη[ςσ]?|ασθενή[ςσ]?)\s+(\p{L}[\p{L}'-]+)(?:\s+(\p{L}[\p{L}'-]+))?/giud;
+
+// A cue word right before a name: "my client ...", "Mr ...", "Dr ...", "κ. ...", "η πελάτισσα ...".
+const ROLE = "client|customer|patient|tenant|colleague|employee|lawyer|doctor|boss|manager|friend|wife|husband|son|daughter|" +
+  "mother|father|brother|sister|partner|supplier|contact|candidate|applicant|student|accountant|neighbou?r";
+const RE_CUE = new RegExp("(?<!\\p{L})(?:(?:my|our|your|his|her|their)\\s+(?:" + ROLE + ")|(?:client|customer|patient|employee|candidate|applicant|" +
+  "contact|full\\s+name|name)\\s*:|mrs?\\.?|ms\\.?|miss|dr\\.?|prof\\.?|sir|madam|dear|named|name\\s+is|" +
+  "κ\\.|κα\\.?|κος|κ[υύ]ρ[ιί](?:ος|ο|ε|ου|α|ας)|πελ[αά]τη[ςσ]?|πελ[αά]τισσα[ςσ]?|ασθεν[ηή][ςσ]?|υπ[αά]λληλ(?:ος|ο|ου)|" +
+  "συν[αά]δελφ(?:ος|ο|ου)|ονομ[αά]ζεται|λ[εέ]γεται|[οό]νομα\\s*:?|ονοματεπ[ωώ]νυμο\\s*:?)\\s+(?=\\p{L})", "giu");
 const STOP = new Set(("a an the this that these those is was are be been has have had will would can could should " +
   "who which what when where why how about above after before from for with without to on at in into of by and or but " +
   "not no so if then than my our your his her their its it me us them he she they we you i him " +
-  "wants want asked asks said says sent sends called calls lives lived just also still please " +
+  "wants want asked asks said says sent sends called calls lives lived just also still please needs need " +
   "data record records details info information email emails phone number account accounts address list name names " +
-  "side library app code request requests id ids support service team company").split(" "));
+  "side library app code request requests id ids support service team company mr mrs ms dr prof sir madam " +
+  "ο η το οι τα του της των τον την στον στην στο σε με για από και ή να θα δεν που").split(" "));
+const LEAD_VERBS = new Set(("contact call email ask tell write draft send reply pay invoice summarise summarize review check update " +
+  "remind thank meet visit regarding re dear hi hello").split(" "));
+
+const ORG_SUFFIX = "(?:S\\.?A\\.?|A\\.E\\.?|AE|Α\\.?Ε\\.?|ΑΕΒΕ|Ε\\.?Π\\.?Ε\\.?|Ι\\.?Κ\\.?Ε\\.?|Ltd\\.?|Limited|LLC|LLP|Inc\\.?|Corp\\.?|" +
+  "Corporation|GmbH|AG|PLC|plc|B\\.V\\.|N\\.V\\.|SARL|S\\.p\\.A\\.|SpA|& Co\\.?)";
+const RE_ORG = new RegExp(`(?<![\\p{L}\\d])((?:[\\p{Lu}\\d][\\p{L}\\d&'’.-]*\\s+){1,3})${ORG_SUFFIX}(?![\\p{L}\\d])`, "gu");
+const RE_ORG_AFTER = new RegExp(`^\\s+${ORG_SUFFIX}(?![\\p{L}\\d])`, "u");
+const CTX_CLIENT = /(client|customer|πελ[αά]τ)/i;
+const RE_WORD = /\p{L}[\p{L}\p{M}'’]*(?:-\p{L}[\p{L}\p{M}'’]*)*/gu;
+
 const allNamey = (s) => s.trim().split(/\s+/).every((w) => !STOP.has(w.toLowerCase().replace(/\.$/, "")));
+const isCap = (w) => /^\p{Lu}(?:['’]\p{Lu})?\p{Ll}/u.test(w);
+const isLower = (w) => /^\p{Ll}/u.test(w);
+const nameish = (w) => !STOP.has(norm(w)) && !NOT_SURNAME.has(norm(w));
 
 function hasCtx(text, start, rx, win = 40) { return rx.test(text.slice(Math.max(0, start - win), start)); }
-function overlaps(a, hits) { return hits.some((o) => !(a.end <= o.start || a.start >= o.end)); }
-function push(hits, type, m, conf, raw, start = m.index) {
-  const h = { type, start, end: start + raw.length, confidence: conf, masked: mask(raw, type), value_hash: sha16(raw) };
-  if (!overlaps(h, hits)) hits.push(h);
+const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// One scan's state. Which characters are already taken by a hit, or protected by allowed_terms,
+// is kept per character, so checking a candidate costs its own length, not the number of hits:
+// a large paste stays linear.
+const NAMEY = new Set(["PERSON", "ORG", "CLIENT"]);
+function scanState(text) {
+  const taken = new Uint8Array(text.length), blocked = new Uint8Array(text.length);
+  const free = (start, end, names = true) => {
+    for (let i = start; i < end; i++) if (taken[i] || (names && blocked[i])) return false;
+    return true;
+  };
+  return { text, hits: [], taken, blocked, free };
+}
+// Earlier detectors win: a candidate that overlaps an existing hit is dropped.
+function claim(S, type, start, raw, conf) {
+  const end = start + raw.length;
+  if (!S.free(start, end, NAMEY.has(type))) return;
+  S.taken.fill(1, start, end);
+  S.hits.push({ type, start, end, confidence: conf, masked: mask(raw, type), value_hash: sha16(raw) });
 }
 
-export function scan(text) {
-  if (!text) return [];
-  const hits = [];
-  let m;
-  RE_IBAN.lastIndex = 0;
-  while ((m = RE_IBAN.exec(text))) if (ibanOk(m[0])) push(hits, "IBAN", m, 0.99, m[0]);
-  for (const [, rx] of SECRETS) { rx.lastIndex = 0; while ((m = rx.exec(text))) push(hits, "SECRET", m, 0.95, m[0]); }
-  RE_TOKEN.lastIndex = 0;
-  while ((m = RE_TOKEN.exec(text))) {
-    const tok = m[0], isHex = /^[0-9a-fA-F]+$/.test(tok), limit = isHex ? 3.0 : 4.5;
-    if ((!isHex || tok.length >= 32) && entropy(tok) > limit) push(hits, "SECRET", m, 0.6, tok);
+// Admin-defined terms (policy.yaml sensitive_terms / allowed_terms), compiled once per change.
+let termCache = { key: null };
+function termsOf(policy) {
+  const key = JSON.stringify([policy?.sensitive_terms, policy?.allowed_terms]);
+  if (termCache.key === key) return termCache;
+  const compile = (list) => {
+    const words = (list || []).map((t) => String(t).trim()).filter((t) => t.length >= 2).sort((a, b) => b.length - a.length);
+    return words.length ? new RegExp(`(?<![\\p{L}\\d])(?:${words.map(escapeRx).join("|")})(?![\\p{L}\\d])`, "giu") : null;
+  };
+  const sensitive = Object.entries(policy?.sensitive_terms || {}).map(([type, list]) => [type.toUpperCase(), compile(list)]).filter(([, rx]) => rx);
+  termCache = { key, sensitive, allowed: compile(policy?.allowed_terms) };
+  return termCache;
+}
+
+// Person names, in order of confidence: after a cue word, a known first name (+ surname),
+// two capitalised words ending in a surname shape, a distinctive surname alone.
+function scanNames(S, extraKeys) {
+  const { text } = S;
+  const add = (start, end, conf) => claim(S, "PERSON", start, text.slice(start, end), conf);
+  const toks = [...text.matchAll(RE_WORD)].map((m) => {
+    const w = m[0].replace(/['’]s$/i, "");         // "Georgiou's" -> "Georgiou": the 's stays in the text
+    return { w, start: m.index, end: m.index + w.length };
+  });
+  const tokAt = new Map(toks.map((t, i) => [t.start, i]));
+  const adjacent = (a, b) => b && /^[ \t]+$/.test(text.slice(a.end, b.start));
+  // Extend a name with following surname words: capitalised ones (and particles) after a capitalised
+  // first name, surname-shaped or common surnames after a lowercase one.
+  const extend = (i, lower) => {
+    let j = i;
+    for (let n = 0; n < 3; n++) {
+      let k = j + 1, t = toks[k];
+      if (!adjacent(toks[j], t)) break;
+      if (!lower && PARTICLES.has(t.w.toLowerCase()) && adjacent(t, toks[k + 1]) && isCap(toks[k + 1].w)) t = toks[++k];
+      const ok = lower ? isLower(t.w) && nameish(t.w) && (surnameShape(t.w) || isCommonSurname(t.w))
+        : isCap(t.w) && nameish(t.w);
+      if (!ok) break;
+      j = k;
+    }
+    return j;
+  };
+
+  // 1. after a cue word
+  for (const m of text.matchAll(RE_CUE)) {
+    const i = tokAt.get(m.index + m[0].length);
+    if (i === undefined || !nameish(toks[i].w)) continue;
+    const t = toks[i], lower = !isCap(t.w);
+    if (lower && !(firstName(t.w) || surnameShape(t.w) || isCommonSurname(t.w))) continue;   // "our client base"
+    add(t.start, toks[extend(i, lower)].end, 0.8);
   }
-  RE_CARD.lastIndex = 0;
-  while ((m = RE_CARD.exec(text))) {
+  // 2-4. by the name itself
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (!S.free(t.start, t.end) || !nameish(t.w)) continue;
+    const fn = firstName(t.w), cap = isCap(t.w);
+    if (fn && cap) {
+      const j = extend(i, false);
+      add(t.start, toks[j].end, j > i ? 0.85 : 0.6);
+      i = j; continue;
+    }
+    if (fn && isLower(t.w)) {                       // "babis kiriakidis", "john smith", "eleni"
+      const j = extend(i, true);
+      if (j > i || fn === "greek-first") { add(t.start, toks[j].end, j > i ? 0.8 : 0.55); i = j; }
+      continue;
+    }
+    const next = toks[i + 1];
+    if (cap && adjacent(t, next) && isCap(next.w) && nameish(next.w) && surnameShape(next.w)) {
+      add(t.start, next.end, 0.75); i++; continue;  // "Ioulia Antoniou"
+    }
+    if (surnameShape(t.w) === "strong" && (cap || /^[a-z]+$/.test(t.w))) add(t.start, t.end, 0.7);   // "Papadopoulos"
+  }
+  // 5. later mentions of a name already found: "Our client Maria Georgiou ... Georgiou said"
+  const keys = new Set(extraKeys || []);
+  for (const h of S.hits) if (h.type === "PERSON") for (const k of nameKeys(text.slice(h.start, h.end))) keys.add(k);
+  if (!keys.size) return;
+  for (const t of toks) {
+    if (!S.free(t.start, t.end) || !matchesKeys(t.w, keys)) continue;
+    if (isCap(t.w) || firstName(t.w) || surnameShape(t.w)) add(t.start, t.end, 0.7);   // not "green" from "John Green"
+  }
+}
+
+// opts.policy: the policy to use (default: the live one); opts.names: name keys found in other messages.
+export function scan(text, opts = {}) {
+  if (!text) return [];
+  const policy = opts.policy || config.policy;
+  const S = scanState(text);
+  const each = (rx, fn) => { rx.lastIndex = 0; let m; while ((m = rx.exec(text))) fn(m); };
+  each(RE_IBAN, (m) => { if (ibanOk(m[0])) claim(S, "IBAN", m.index, m[0], 0.99); });
+  for (const [, rx] of SECRETS) each(rx, (m) => claim(S, "SECRET", m.index, m[0], 0.95));
+  each(RE_TOKEN, (m) => {
+    const tok = m[0], isHex = /^[0-9a-fA-F]+$/.test(tok), limit = isHex ? 3.0 : 4.5;
+    if ((!isHex || tok.length >= 32) && entropy(tok) > limit) claim(S, "SECRET", m.index, tok, 0.6);
+  });
+  each(RE_CARD, (m) => {
     const digits = m[0].replace(/[ -]/g, "");
     if (digits.length >= 13 && digits.length <= 19 && luhnOk(digits))
-      push(hits, "CARD", m, "3456".includes(digits[0]) ? 0.9 : 0.6, m[0]);
+      claim(S, "CARD", m.index, m[0], "3456".includes(digits[0]) ? 0.9 : 0.6);
+  });
+  each(RE_11, (m) => { if (amkaOk(m[0])) claim(S, "AMKA", m.index, m[0], hasCtx(text, m.index, CTX_AMKA) ? 0.95 : 0.5); });
+  each(RE_9, (m) => { if (afmOk(m[0])) claim(S, "AFM", m.index, m[0], hasCtx(text, m.index, CTX_AFM) ? 0.95 : 0.3); });
+  each(RE_EMAIL, (m) => claim(S, "EMAIL", m.index, m[0], 0.95));
+  for (const rx of RE_PHONE) each(rx, (m) => claim(S, "PHONE", m.index, m[0], 0.8));
+
+  // Admin-defined terms: sensitive ones are always found; allowed ones (public figures, products) are never names.
+  const terms = termsOf(policy);
+  for (const [type, rx] of terms.sensitive) {
+    for (const t of text.matchAll(rx)) {
+      const suffix = text.slice(t.index + t[0].length, t.index + t[0].length + 16).match(RE_ORG_AFTER);   // "Acme" + " SA"
+      claim(S, type, t.index, t[0] + (suffix ? suffix[0] : ""), 0.95);
+    }
   }
-  RE_11.lastIndex = 0;
-  while ((m = RE_11.exec(text))) if (amkaOk(m[0])) push(hits, "AMKA", m, hasCtx(text, m.index, CTX_AMKA) ? 0.95 : 0.5, m[0]);
-  RE_9.lastIndex = 0;
-  while ((m = RE_9.exec(text))) if (afmOk(m[0])) push(hits, "AFM", m, hasCtx(text, m.index, CTX_AFM) ? 0.95 : 0.3, m[0]);
-  RE_EMAIL.lastIndex = 0;
-  while ((m = RE_EMAIL.exec(text))) push(hits, "EMAIL", m, 0.95, m[0]);
-  for (const rx of RE_PHONE) { rx.lastIndex = 0; while ((m = rx.exec(text))) push(hits, "PHONE", m, 0.8, m[0]); }
-  for (const rx of RE_ADDRESS) {
-    rx.lastIndex = 0;
-    while ((m = rx.exec(text))) if (allNamey(m[1])) push(hits, "ADDRESS", m, 0.7, m[0].replace(/[\s,]+$/, ""));
+  if (terms.allowed) for (const t of text.matchAll(terms.allowed)) S.blocked.fill(1, t.index, t.index + t[0].length);
+
+  for (const rx of RE_ADDRESS) each(rx, (m) => { if (allNamey(m[1])) claim(S, "ADDRESS", m.index, m[0].replace(/[\s,]+$/, ""), 0.7); });
+  for (const o of text.matchAll(RE_ORG)) {          // "Globex Corp", "Acme SA", "Παπαδόπουλος ΑΕ"
+    const words = o[1].trim().split(/\s+/);
+    let n = 0;                                      // drop leading verbs: "Email Globex Corp" -> "Globex Corp"
+    while (n < words.length && (STOP.has(words[n].toLowerCase()) || LEAD_VERBS.has(words[n].toLowerCase()))) n++;
+    if (n === words.length) continue;
+    const start = o.index + o[0].match(new RegExp(`^(?:\\S+\\s+){${n}}`))[0].length;
+    claim(S, hasCtx(text, start, CTX_CLIENT, 30) ? "CLIENT" : "ORG", start, text.slice(start, o.index + o[0].length), 0.8);
   }
-  RE_PERSON.lastIndex = 0;
-  while ((m = RE_PERSON.exec(text))) {
-    if (STOP.has(m[1].toLowerCase())) continue;
-    if (/name$/i.test(m[0].slice(0, m.indices[1][0] - m.index).trim()) && !/^\p{Lu}/u.test(m[1])) continue;   // bare "name": only before a capital
-    const both = m[2] && !STOP.has(m[2].toLowerCase());
-    const start = m.indices[1][0], end = both ? m.indices[2][1] : m.indices[1][1];
-    push(hits, "PERSON", m, 0.7, text.slice(start, end), start);
-  }
-  return hits.sort((a, b) => a.start - b.start);
+  scanNames(S, opts.names);
+  return S.hits.sort((a, b) => a.start - b.start);
+}
+
+// A redactor shared by all messages of one conversation (pass the whole conversation as context):
+// the same value gets the same tag everywhere ("Maria Georgiou" and a later "Georgiou" are both
+// [PERSON-1]), a name found in one message is redacted in every other one, and numbering continues
+// after tags already in the text (earlier turns were redacted when they were sent).
+// redactor.hits: the context's hits, so callers need not scan it again.
+export function createRedactor(context = "", opts = {}) {
+  const hits = scan(context, opts);
+  const names = new Set(opts.names || []);
+  for (const h of hits) if (h.type === "PERSON") for (const k of nameKeys(context.slice(h.start, h.end))) names.add(k);
+  const counters = {}, seen = new Map(), persons = [], mapping = {};
+  for (const m of context.matchAll(/\[([A-Z_]+)-(\d+)\]/g)) counters[m[1]] = Math.max(counters[m[1]] || 0, +m[2]);
+  const tagFor = (type, raw, masked) => {
+    const key = type + ":" + norm(raw.replace(/\s+/g, " "));
+    if (seen.has(key)) return seen.get(key);
+    let tag = null;
+    if (type === "PERSON") {
+      const k = nameKeys(raw);
+      const same = k.size && persons.find((p) => [...k].every((x) => p.keys.has(x)) || [...p.keys].every((x) => k.has(x)));
+      if (same) { tag = same.tag; for (const x of k) same.keys.add(x); }
+    }
+    if (!tag) {
+      counters[type] = (counters[type] || 0) + 1;
+      tag = `[${type}-${counters[type]}]`;
+      if (type === "PERSON") persons.push({ keys: nameKeys(raw), tag });
+      mapping[tag] = masked;
+    }
+    seen.set(key, tag);
+    return tag;
+  };
+  const redactor = (text, minConf = 0.5) => {
+    let out = "", pos = 0;
+    for (const h of text === context ? hits : scan(text, { ...opts, names })) {
+      if (h.confidence < minConf) continue;
+      out += text.slice(pos, h.start) + tagFor(h.type, text.slice(h.start, h.end), h.masked);
+      pos = h.end;
+    }
+    return { text: out + text.slice(pos), mapping };
+  };
+  redactor.hits = hits;
+  return redactor;
 }
 
 // Replace hits with stable tags; same raw value -> same tag within one call.
-export function redact(text, minConf = 0.5) {
-  const seen = new Map(), counters = {}, mapping = {};
-  let out = "", pos = 0;
-  for (const h of scan(text)) {
-    if (h.confidence < minConf) continue;
-    const raw = text.slice(h.start, h.end);
-    if (!seen.has(raw)) {
-      counters[h.type] = (counters[h.type] || 0) + 1;
-      const tag = `[${h.type}-${counters[h.type]}]`;
-      seen.set(raw, tag); mapping[tag] = h.masked;
-    }
-    out += text.slice(pos, h.start) + seen.get(raw);
-    pos = h.end;
-  }
-  return { text: out + text.slice(pos), mapping };
+export function redact(text, opts = {}) {
+  return createRedactor(text || "", opts)(text || "", opts.minConf ?? 0.5);
 }
 
 // Summarise hits by type for logging (types + counts, never values).

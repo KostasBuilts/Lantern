@@ -23,19 +23,23 @@
       </div>
     </div>
     <nav class="nav" aria-label="Pages">
-      <a href="/" aria-current="page">Dashboard</a>
+      <a href="/" data-role="analyst" aria-current="page">Dashboard</a>
       <a href="/gateway.html">AI Gateway</a>
+      <a href="/policy.html" data-role="analyst">Policy</a>
+      <a href="/users.html" data-role="admin">Users</a>
     </nav>
     <div class="spacer"></div>
     <span class="pill" id="llmPill" title="The GenAI model that judges every prompt's risk"><span class="live-dot"></span><span class="pill-text">Risk AI…</span></span>
     <span class="pill" id="policyPill" title="Active policy version">policy v–</span>
     <span class="pill" id="livePill"><span class="live-dot"></span><span id="liveText">connecting…</span></span>
+    <div class="user-menu" id="userMenu"></div>
     <button class="icon-btn" id="themeBtn" title="Toggle light / dark" aria-label="Toggle theme">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
     </button>
   </header>
 
   <main>
+    <div class="banner hidden" id="configBanner" role="alert"></div>
     <div class="filters">
       <label>Window</label>
       <div class="seg" id="rangeSeg" role="group" aria-label="Time window">

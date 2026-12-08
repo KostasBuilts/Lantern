@@ -1,13 +1,27 @@
 // Read APIs for the dashboard, the agent policy endpoint, and the SSE stream.
 import { Router } from "express";
-import { db } from "./db.js";
+import { db, audit } from "./db.js";
 import { config } from "./config.js";
 import { userRisk, riskScore } from "./engine.js";
 import { toolRisk, llmStatus } from "./risk.js";
 import { chatStatus } from "./gateway.js";
 import { addClient, clientCount } from "./bus.js";
+import { requireRole } from "./auth.js";
 
 export const api = Router();
+
+// --- agent-facing policy slice: everyone signed in (the gateway page shows it to employees) ---
+api.get("/policy", requireRole("user"), (_req, res) => {
+  const p = config.policy;
+  res.json({ version: p.version, stream_score_threshold: p.stream_score_threshold,
+    llm: llmStatus, chat: chatStatus,
+    risk_actions: p.risk_actions, injection_action: p.injection_action, unapproved_model_bonus: p.unapproved_model_bonus,
+    risk_window_hours: p.risk_window_hours, tiers: p.tiers, approved_models: p.approved_models, override_allowed: p.override_allowed,
+    categories: config.indicators.categories, sanctioned: config.indicators.sanctioned });
+});
+
+// Everything below is the analysts' dashboard.
+api.use(requireRole("analyst"));
 
 function parseDetail(row) { try { row.detail = JSON.parse(row.detail); } catch {} return row; }
 // The dashboard's time window (?hours=, 1h..14d, default 24h) and list size (?limit=), both clamped.
@@ -29,7 +43,7 @@ api.get("/stats", (req, res) => {
   const atRiskThreshold = config.policy.risk_at_risk ?? 50;
   const usersAtRisk = perUser.filter((u) => riskScore(u.t) >= atRiskThreshold).length;
   res.json({ openAlerts, events, shadowApps, blockedEgress, highStream, usersAtRisk,
-    clients: clientCount(), policyVersion: config.policy.version, llm: llmStatus });
+    clients: clientCount(), policyVersion: config.policy.version, llm: llmStatus, configError: config.error });
 });
 
 // --- events over time, bucketed, split by severity (for the area/line chart) ---
@@ -100,17 +114,8 @@ api.get("/alerts", (req, res) => {
 
 api.post("/alerts/:id/ack", (req, res) => {
   db.prepare(`UPDATE alerts SET ack=1 WHERE id=?`).run(+req.params.id);
+  audit(req.account.username, "alert.ack", String(+req.params.id));
   res.json({ ok: true });
-});
-
-// --- agent-facing policy slice ---
-api.get("/policy", (_req, res) => {
-  const p = config.policy;
-  res.json({ version: p.version, stream_score_threshold: p.stream_score_threshold,
-    llm: llmStatus, chat: chatStatus,
-    risk_actions: p.risk_actions, injection_action: p.injection_action, unapproved_model_bonus: p.unapproved_model_bonus,
-    risk_window_hours: p.risk_window_hours, tiers: p.tiers, approved_models: p.approved_models, override_allowed: p.override_allowed,
-    categories: config.indicators.categories, sanctioned: config.indicators.sanctioned });
 });
 
 // --- Server-Sent Events: live events + alerts ---

@@ -1,11 +1,11 @@
-// AI gateway (the "safe path"): an OpenAI-compatible endpoint that scores each
+// AI gateway (the "safe path"): an OpenAI-compatible endpoint (sign-in or API key required) that scores each
 // prompt (rules + local LLM), then enforces the policy: allow, warn, redact or block.
 // Only metadata and the redacted prompt are stored. With no upstream configured it
 // returns a canned reply, so the whole path can be demonstrated standalone.
 import { Router } from "express";
 import { decidePrompt, verdictOf } from "./risk.js";
 import { processEvent } from "./engine.js";
-import { redact } from "./detectors.js";
+import { db } from "./db.js";
 import { config } from "./config.js";
 
 export const gateway = Router();
@@ -28,9 +28,10 @@ const isTextPart = (p) => p?.type === "text" && typeof p.text === "string";
 const textOf = (m) => typeof m?.content === "string" ? m.content
   : Array.isArray(m?.content) ? m.content.filter(isTextPart).map((p) => p.text).join("\n") : "";
 const hasUninspectable = (msgs) => msgs.some((m) => Array.isArray(m?.content) && m.content.some((p) => !isTextPart(p)));
-function redactMessage(m) {
-  if (typeof m.content === "string") m.content = redact(m.content).text;
-  else if (Array.isArray(m.content)) for (const p of m.content) if (isTextPart(p)) p.text = redact(p.text).text;
+// redactor: one per conversation (from decidePrompt), so a name found in any message is removed from all of them.
+function redactMessage(m, redactor) {
+  if (typeof m.content === "string") m.content = redactor(m.content).text;
+  else if (Array.isArray(m.content)) for (const p of m.content) if (isTextPart(p)) p.text = redactor(p.text).text;
 }
 
 function parse(req) {
@@ -46,14 +47,23 @@ gateway.post("/v1/check", async (req, res) => {
   res.json({ ...verdictOf(d), hits: d.hits, redacted: d.redacted });
 });
 
+// The caller's own recent prompts (decision + redacted preview), for the gateway page.
+gateway.get("/history", (req, res) => {
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const rows = db.prepare(`SELECT id, ts, app, action, detail FROM events WHERE user=? AND kind='prompt' AND ts>=?
+                           ORDER BY ts DESC, id DESC LIMIT 10`).all(req.account.username, since);
+  res.json(rows.map((r) => { let d = {}; try { d = JSON.parse(r.detail); } catch {} return { ...r, detail: { preview: d.preview } }; }));
+});
+
 // Lets OpenAI-compatible tools (SDKs, chat UIs) list what they may use.
 gateway.get("/v1/models", (_req, res) => res.json({ object: "list",
   data: (config.policy.approved_models || []).map((id) => ({ id, object: "model", owned_by: "lantern-approved" })) }));
 
 gateway.post("/v1/chat/completions", async (req, res) => {
   const { body, messages, model, text } = parse(req);
-  const user = req.get("x-lantern-user") || body.user || "unknown";
-  const host = req.get("x-lantern-host") || "gateway";
+  const user = req.account.username;                 // who signed in (or owns the API key): never taken from the request
+  const team = req.account.team || undefined;
+  const host = req.ip || "gateway";
 
   // Earlier turns were checked when they were sent: the LLM judges only the newest user message.
   const lastUser = messages.findLast((m) => m?.role === "user");
@@ -62,12 +72,12 @@ gateway.post("/v1/chat/completions", async (req, res) => {
     explanation: "Images and files can't be inspected, so they are blocked. Paste the text instead." });
   const verdict = { ...verdictOf(d), redacted_hits: d.hits, notice: NOTICE[d.action] };
 
-  processEvent({ ts: new Date().toISOString(), src: "gateway", host, user, kind: "prompt", app: model,
-    detail: { model, hits: d.hits, decision: verdict, preview: (lastUser ? redact(textOf(lastUser)).text : d.redacted).slice(0, 200), tokens_in: Math.ceil(text.length / 4) } });
+  processEvent({ ts: new Date().toISOString(), src: "gateway", host, user, team, kind: "prompt", app: model,
+    detail: { model, hits: d.hits, decision: verdict, preview: (lastUser ? d.redactor(textOf(lastUser)).text : d.redacted).slice(0, 200), tokens_in: Math.ceil(text.length / 4) } });
 
   if (d.action === "block")
     return res.status(403).json({ error: { type: "lantern_blocked", message: `${NOTICE.block} ${d.explanation}` }, lantern: verdict });
-  if (d.action === "redact") for (const m of messages) redactMessage(m);
+  if (d.action === "redact") for (const m of messages) redactMessage(m, d.redactor);
   verdict.sent_prompt = textOf(messages.at(-1));      // the newest message, as forwarded (redacted if needed)
 
   if (!UPSTREAM) {

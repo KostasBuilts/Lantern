@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lantern — Users</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='13' r='6' fill='%23e8833a'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="lamp" viewBox="0 0 24 24" aria-hidden="true">
+        <defs><radialGradient id="g" cx="50%" cy="55%" r="55%">
+          <stop offset="0%" stop-color="#ffd9a8"/><stop offset="55%" stop-color="#e8833a"/><stop offset="100%" stop-color="#b85e1f"/>
+        </radialGradient></defs>
+        <path d="M9 2h6v2h-1v1.2A7 7 0 0 1 19 12v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a7 7 0 0 1 5-6.8V4H9V2z" fill="none" stroke="#8a99ab" stroke-width="1.2"/>
+        <circle cx="12" cy="13" r="4.6" fill="url(#g)"/>
+      </svg>
+      <div>
+        <div class="name">Lantern</div>
+        <div class="sub">Users &amp; access</div>
+      </div>
+    </div>
+    <nav class="nav" aria-label="Pages">
+      <a href="/" data-role="analyst">Dashboard</a>
+      <a href="/gateway.html">AI Gateway</a>
+      <a href="/policy.html" data-role="analyst">Policy</a>
+      <a href="/users.html" data-role="admin" aria-current="page">Users</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="user-menu" id="userMenu"></div>
+    <button class="icon-btn" id="themeBtn" title="Toggle light / dark" aria-label="Toggle theme">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+    </button>
+  </header>
+
+  <main class="users">
+    <section class="card">
+      <div class="head"><h2>Add a person</h2></div>
+      <form class="inline-form wrap" id="createForm">
+        <label>Username <input id="cUser" required maxlength="64" autocapitalize="none" spellcheck="false" placeholder="maria.k" /></label>
+        <label>Role <select id="cRole">
+          <option value="user">user: AI gateway only</option>
+          <option value="analyst">analyst: + dashboard, read-only policy</option>
+          <option value="admin">admin: + change policy, manage users</option>
+        </select></label>
+        <label>Team <input id="cTeam" maxlength="60" placeholder="Finance" /></label>
+        <button class="primary-btn" type="submit">Add</button>
+      </form>
+      <p class="err" id="createErr" role="alert"></p>
+      <div class="new-key hidden" id="tempBox" role="status"></div>
+      <p class="help small">Lantern makes a temporary password. Give it to the person; they choose their own when they first sign in.
+        If the username is in <code>config/directory.yaml</code>, its team there is used for reports.</p>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>People</h2><span class="muted" id="count"></span></div>
+      <div class="table-scroll tall">
+        <table id="accounts"><thead><tr>
+          <th>User</th><th>Role</th><th>Team</th><th>Status</th><th>Last sign-in</th><th class="num">API keys</th><th></th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>Activity</h2><span class="muted">sign-ins, account, key and policy changes</span></div>
+      <div class="table-scroll tall">
+        <table id="audit"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Target</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/users.js" type="module"></script>
+</body>
+</html>

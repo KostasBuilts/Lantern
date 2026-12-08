@@ -23,12 +23,15 @@
       </div>
     </div>
     <nav class="nav" aria-label="Pages">
-      <a href="/">Dashboard</a>
+      <a href="/" data-role="analyst">Dashboard</a>
       <a href="/gateway.html" aria-current="page">AI Gateway</a>
+      <a href="/policy.html" data-role="analyst">Policy</a>
+      <a href="/users.html" data-role="admin">Users</a>
     </nav>
     <div class="spacer"></div>
     <span class="pill" id="llmPill" title="The GenAI model that judges every message's risk before it leaves"><span class="live-dot"></span><span class="pill-text">Risk AI…</span></span>
     <span class="pill" id="chatPill" title="The model that answers allowed messages"><span class="live-dot"></span><span class="pill-text">Chat…</span></span>
+    <div class="user-menu" id="userMenu"></div>
     <button class="icon-btn" id="themeBtn" title="Toggle light / dark" aria-label="Toggle theme">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
     </button>
@@ -37,7 +40,6 @@
   <main class="gw">
     <section class="card chat">
       <div class="chat-bar">
-        <label>Signed in as <select id="gwUser"></select></label>
         <label>Model <select id="gwModel"></select></label>
         <div class="spacer" style="flex:1"></div>
         <button class="ghost-btn" id="gwNew" type="button">New chat</button>
@@ -78,8 +80,16 @@
 
       <section class="card">
         <div class="head"><h2>Use it from your code</h2><button class="ghost-btn" id="copySnippet" type="button">Copy</button></div>
-        <p class="muted small">Any OpenAI-compatible tool works: point its base URL at the gateway.</p>
+        <p class="muted small">Any OpenAI-compatible tool works: point its base URL at the gateway and use a personal API key.</p>
         <pre class="snippet" id="snippet"></pre>
+        <div class="label-sm keys-head">Your API keys</div>
+        <form class="inline-form" id="keyForm">
+          <label class="sr-only" for="keyLabel">Key name</label>
+          <input id="keyLabel" maxlength="60" placeholder="Name, e.g. laptop" />
+          <button class="ghost-btn" type="submit">Create key</button>
+        </form>
+        <div class="new-key hidden" id="newKey" role="status"></div>
+        <div id="keys" class="keys"></div>
       </section>
 
       <p class="muted small privacy">Conversations stay in this browser tab. Lantern keeps only the decision and a short redacted preview.</p>

@@ -52,3 +52,5 @@ console.log(`\naccuracy ${correct}/${CASES.length} = ${(100 * correct / CASES.le
 console.log(`intervene precision ${(100 * tp / (tp + fp || 1)).toFixed(0)}%  recall ${(100 * tp / (tp + fn || 1)).toFixed(0)}%`);
 console.log("\nwant \\ got  " + labels.map((l) => l.padStart(7)).join(""));
 for (const a of labels) console.log(a.padEnd(12) + labels.map((b) => String(m[a][b]).padStart(7)).join(""));
+// Rules alone are deterministic: any miss is a regression (CI runs this). With an LLM, misses are reported only.
+if (!process.env.LLM_BASE_URL && correct !== CASES.length) process.exitCode = 1;

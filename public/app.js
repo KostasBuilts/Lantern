@@ -1,7 +1,7 @@
 // Lantern dashboard client. Fetches the read APIs, renders an SVG column chart
 // (dataviz mark specs), live-updates from the SSE stream, no build step.
 
-import { $, el, api, cssvar, hhmm, ago, ACTION_COLOR, initTheme, modelPill } from "/ui.js";
+import { $, el, api, cssvar, hhmm, ago, ACTION_COLOR, initTheme, modelPill, initUser, configBanner } from "/ui.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const svgEl = (t, a = {}) => { const n = document.createElementNS(SVG, t); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); return n; };
@@ -42,6 +42,7 @@ async function loadStats() {
   $("#tEgress").textContent = compact(s.blockedEgress);
   $("#policyPill").textContent = "policy v" + (s.policyVersion ?? "–");
   modelPill($("#llmPill"), "Risk AI", s.llm, "rules only");
+  configBanner(s.configError);
 }
 
 // ---------------- chart (stacked columns) ----------------
@@ -317,6 +318,7 @@ function loadAll() {
 }
 
 async function boot() {
+  await initUser();
   wire();
   await loadAll();
   connectStream();

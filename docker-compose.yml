@@ -6,9 +6,17 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./config:/app/config:ro      # edit YAML on the host; the backend hot-reloads it
-      - lantern-data:/data
+      - ./config:/app/config         # the Policy page saves here; hand edits on the host are hot-reloaded too
+      - lantern-data:/data           # database, and the first admin password until it is changed
+      - lantern-secrets:/secrets     # the sensor's ingest token, shared with the sensor
     environment:
+      # Sign-in. First start: an "admin" account is created. Without LANTERN_ADMIN_PASSWORD a temporary
+      # password is printed in the log (docker compose logs backend) and must be changed at first sign-in.
+      LANTERN_ADMIN_USER: ${LANTERN_ADMIN_USER:-admin}
+      LANTERN_ADMIN_PASSWORD: ${LANTERN_ADMIN_PASSWORD:-}
+      LANTERN_COOKIE_SECURE: ${LANTERN_COOKIE_SECURE:-0}   # 1 when users reach Lantern over HTTPS
+      LANTERN_TRUST_PROXY: ${LANTERN_TRUST_PROXY:-}        # e.g. 1 behind one reverse proxy (TLS)
+      LANTERN_INGEST_TOKEN_FILE: /secrets/ingest.token     # created on first start; the sensor reads it
       # Risk LLM: local Ollama by default, so inspected prompts never leave the machine.
       # Any OpenAI-compatible API works (set these in .env, see .env.example).
       LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
@@ -72,8 +80,10 @@ services:
     command: ["-p", "3128", "-f", "tcp port 3128", "-Z", "nobody"]
     volumes:
       - ./config:/config:ro
+      - lantern-secrets:/secrets:ro
     environment:
       INGEST_URL: http://backend:8080/ingest
+      INGEST_TOKEN_FILE: /secrets/ingest.token
     depends_on:
       squid:
         condition: service_started
@@ -83,4 +93,5 @@ services:
 
 volumes:
   lantern-data:
+  lantern-secrets:
   ollama-models:

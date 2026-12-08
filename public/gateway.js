@@ -1,6 +1,6 @@
 // Lantern AI gateway page: a chat that goes through /gateway/v1, a live draft check,
 // the policy in plain words, the user's own recent decisions, and a code snippet.
-import { $, el, api, cssvar, ago, ACTION_COLOR, initTheme, modelPill } from "/ui.js";
+import { $, el, api, send as sendJson, checkAuth, cssvar, ago, ACTION_COLOR, initTheme, modelPill, initUser } from "/ui.js";
 
 const EXAMPLES = [
   ["Clean question", "How do I add a healthcheck to a Dockerfile?"],
@@ -14,11 +14,11 @@ const ACTION_LABEL = { allow: "Allowed", warn: "Sent with a warning", redact: "S
 
 const conv = [];          // what was actually sent (redacted), kept in this tab only
 let busy = false;
-const user = () => $("#gwUser").value, model = () => $("#gwModel").value;
+const model = () => $("#gwModel").value;
 const remember = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const recall = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body),
-  headers: { "content-type": "application/json", "x-lantern-user": user() } });
+// The gateway knows who you are from your sign-in: nothing here names the user.
+const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 const actionTag = (a, text = a) => el("span", { class: "action", style: `color:${cssvar(ACTION_COLOR[a] || "--muted")}`, text });
 
 // ---------- thread ----------
@@ -60,6 +60,7 @@ async function send(e) {
       { model: model(), stream: true, max_tokens: 600, messages: [...conv, { role: "user", content: text }] });
     if (!(r.headers.get("content-type") || "").includes("text/event-stream")) {   // blocked, or an error
       const j = await r.json().catch(() => ({}));
+      checkAuth(r, j);
       pending.remove();
       if (j.lantern) ub.append(verdictEl(j.lantern));
       if (j.lantern?.action !== "block") bubble("error", j.error?.message || `Gateway error (${r.status})`);
@@ -106,7 +107,8 @@ function scheduleDraftCheck() { clearTimeout(dt); dt = setTimeout(draftCheck, 35
 async function draftCheck() {
   const text = $("#gwText").value.trim(), d = $("#draft");
   if (!text) { d.replaceChildren(); return; }
-  const v = await post("/gateway/v1/check", { model: model(), messages: [{ role: "user", content: text }] }).then((r) => r.json()).catch(() => null);
+  const v = await post("/gateway/v1/check", { model: model(), messages: [{ role: "user", content: text }] })
+    .then((r) => r.ok ? r.json() : null).catch(() => null);
   if (!v || $("#gwText").value.trim() !== text) return;          // failed, or the draft changed meanwhile
   d.replaceChildren(el("span", { class: "muted", text: "Quick check: " }), actionTag(v.action),
     document.createTextNode(" " + (v.rule_reasons || "no sensitive values found") + ". The full check runs when you send."));
@@ -119,7 +121,7 @@ function renderPolicy(p) {
   $("#scale").replaceChildren(...bands.map(([k, lo, hi]) => el("div", { class: "band", style: `flex:${hi - lo};--c:${cssvar(ACTION_COLOR[k])}` },
     [el("span", { class: "band-name", text: k }), el("span", { class: "band-range", text: `${lo}–${Math.min(hi - 1, 100)}` })])));
   $("#rules").replaceChildren(...[
-    "Checks for IBANs, card numbers, Greek AMKA and AFM, API keys and private keys (with checksums), plus phone numbers, emails, street addresses and client names.",
+    "Checks for IBANs, card numbers, Greek AMKA and AFM, API keys and private keys (with checksums), plus phone numbers, emails, street addresses, company names and people's names (Greek and international).",
     "A local AI model, running inside the company, spots client data, confidential plans, personal data and source code.",
     `Models that aren't approved add +${p.unapproved_model_bonus ?? 25} risk.`,
     (p.injection_action || "block") === "block" ? "Prompt injection is always blocked." : `Prompt injection always gets: ${p.injection_action}.`,
@@ -129,7 +131,7 @@ function renderPolicy(p) {
 }
 
 async function loadHistory() {
-  const evs = await api(`/api/events?user=${encodeURIComponent(user())}&kind=prompt&limit=10&hours=168`).catch(() => []);
+  const evs = await api("/gateway/history").catch(() => []);
   const h = $("#history");
   if (!evs.length) { h.replaceChildren(el("div", { class: "empty", text: "No prompts yet." })); return; }
   h.replaceChildren(...evs.map((e) => el("div", { class: "hist-item" }, [
@@ -144,16 +146,43 @@ function renderSnippet() {
   $("#snippet").textContent =
 `# Python (pip install openai)
 from openai import OpenAI
-client = OpenAI(base_url="${base}", api_key="not-needed",
-                default_headers={"x-lantern-user": "${user()}"})
+client = OpenAI(base_url="${base}", api_key="<your Lantern API key>")
 r = client.chat.completions.create(model="${model()}",
         messages=[{"role": "user", "content": "Hello"}])
 print(r.choices[0].message.content)
 
 # curl
 curl ${base}/chat/completions \\
-  -H "content-type: application/json" -H "x-lantern-user: ${user()}" \\
+  -H "authorization: Bearer <your Lantern API key>" \\
+  -H "content-type: application/json" \\
   -d '{"model":"${model()}","messages":[{"role":"user","content":"Hello"}]}'`;
+}
+
+// ---------- personal API keys ----------
+async function loadKeys() {
+  const keys = await api("/api/me/keys").catch(() => []);
+  $("#keys").replaceChildren(...(keys.length ? keys.map((k) => el("div", { class: "key-row" }, [
+    el("code", { text: k.prefix + "…" }),
+    el("span", { class: "key-label", text: k.label || "unnamed" }),
+    el("span", { class: "meta", text: k.last_used ? `used ${ago(k.last_used)} ago` : "never used" }),
+    el("button", { class: "ghost-btn", type: "button", text: "Revoke", onclick: async () => {
+      if (!confirm(`Revoke the key "${k.label || k.prefix}"? Programs using it stop working.`)) return;
+      await sendJson("DELETE", `/api/me/keys/${k.id}`); loadKeys();
+    } }),
+  ])) : [el("div", { class: "meta", text: "No keys yet." })]));
+}
+async function createKey(e) {
+  e.preventDefault();
+  const r = await sendJson("POST", "/api/me/keys", { label: $("#keyLabel").value });
+  const box = $("#newKey");
+  box.classList.remove("hidden");
+  if (!r.ok) { box.replaceChildren(el("span", { class: "err", text: r.data.error || "Could not create the key." })); return; }
+  $("#keyLabel").value = "";
+  const code = el("code", { text: r.data.key });
+  box.replaceChildren(el("div", { class: "small", text: "Your new key. Copy it now: it is shown only once." }), code,
+    el("button", { class: "ghost-btn", type: "button", text: "Copy", onclick: (ev) => navigator.clipboard.writeText(r.data.key)
+      .then(() => { ev.target.textContent = "Copied"; }, () => { ev.target.textContent = "Select and copy"; }) }));
+  loadKeys();
 }
 
 function showStatus(p) {
@@ -165,21 +194,19 @@ const refreshStatus = () => api("/api/policy").then(showStatus).catch(() => {});
 // ---------- boot ----------
 async function init() {
   initTheme();
-  const [users, pol] = await Promise.all([api("/api/directory"), api("/api/policy")]);
-  $("#gwUser").replaceChildren(...users.map((u) => el("option", { value: u.user, text: `${u.user} (${u.team})` })));
+  await initUser();
+  const pol = await api("/api/policy");
   $("#gwModel").replaceChildren(
     ...(pol.approved_models || []).map((m) => el("option", { value: m, text: `${m} — approved` })),
     ...UNAPPROVED.map((m) => el("option", { value: m, text: `${m} — not approved` })));
-  for (const [id, key] of [["#gwUser", "lantern-gw-user"], ["#gwModel", "lantern-gw-model"]]) {
-    const saved = recall(key);
-    if (saved && [...$(id).options].some((o) => o.value === saved)) $(id).value = saved;
-  }
-  renderPolicy(pol); renderSnippet(); loadHistory(); showStatus(pol);
+  const saved = recall("lantern-gw-model");
+  if (saved && [...$("#gwModel").options].some((o) => o.value === saved)) $("#gwModel").value = saved;
+  renderPolicy(pol); renderSnippet(); loadHistory(); loadKeys(); showStatus(pol);
   setInterval(refreshStatus, 20_000);
 
   $("#gwExamples").replaceChildren(...EXAMPLES.map(([label, text]) => el("button", { type: "button", text: label,
     onclick: () => { $("#gwText").value = text; $("#gwText").focus(); draftCheck(); } })));
-  $("#gwUser").addEventListener("change", () => { remember("lantern-gw-user", user()); loadHistory(); renderSnippet(); });
+  $("#keyForm").addEventListener("submit", createKey);
   $("#gwModel").addEventListener("change", () => { remember("lantern-gw-model", model()); renderSnippet(); draftCheck(); });
   $("#gwNew").addEventListener("click", newChat);
   $("#composer").addEventListener("submit", send);

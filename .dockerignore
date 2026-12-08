@@ -3,3 +3,7 @@ node_modules
 *.db*
 net_sensor/build
 .git
+backend/test
+**/ingest.token
+**/initial-admin-password.txt
+.env

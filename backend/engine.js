@@ -87,7 +87,8 @@ const APP_KINDS = new Set(["dns", "tls", "flow", "local_ai", "file_open", "promp
 
 // Process one validated event: classify, persist, update inventory, maybe alert.
 export function processEvent(ev) {
-  const { user, team } = identify(ev.user);
+  const id = identify(ev.user);
+  const user = id.user, team = id.team !== "unassigned" ? id.team : (ev.team || id.team);
   ev = { ...ev, user };
   const { tier, cls } = classify(ev);
   const action = tier;                                  // tier name == action name here

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lantern — Sign in</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='13' r='6' fill='%23e8833a'/%3E%3C/svg%3E" />
+</head>
+<body class="login-page">
+  <main class="login-wrap">
+    <div class="brand login-brand">
+      <svg class="lamp" viewBox="0 0 24 24" aria-hidden="true">
+        <defs><radialGradient id="g" cx="50%" cy="55%" r="55%">
+          <stop offset="0%" stop-color="#ffd9a8"/><stop offset="55%" stop-color="#e8833a"/><stop offset="100%" stop-color="#b85e1f"/>
+        </radialGradient></defs>
+        <path d="M9 2h6v2h-1v1.2A7 7 0 0 1 19 12v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a7 7 0 0 1 5-6.8V4H9V2z" fill="none" stroke="#8a99ab" stroke-width="1.2"/>
+        <circle cx="12" cy="13" r="4.6" fill="url(#g)"/>
+      </svg>
+      <div><div class="name">Lantern</div><div class="sub">Shadow AI detection &amp; DLP</div></div>
+    </div>
+
+    <form class="card login-card" id="loginForm" novalidate>
+      <h1>Sign in</h1>
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <p class="err" id="loginErr" role="alert"></p>
+      <button class="primary-btn" type="submit">Sign in</button>
+      <p class="muted small">No account? Ask your Lantern administrator.</p>
+    </form>
+
+    <form class="card login-card hidden" id="changeForm" novalidate>
+      <h1>Choose a new password</h1>
+      <p class="muted small" id="changeWhy">You signed in with a temporary password. Choose your own to continue.</p>
+      <label for="current" id="currentLabel">Current password</label>
+      <input id="current" type="password" autocomplete="current-password" />
+      <label for="newPassword">New password <span class="muted">(at least 10 characters)</span></label>
+      <input id="newPassword" type="password" autocomplete="new-password" minlength="10" required />
+      <label for="newPassword2">New password again</label>
+      <input id="newPassword2" type="password" autocomplete="new-password" required />
+      <p class="err" id="changeErr" role="alert"></p>
+      <button class="primary-btn" type="submit">Save password</button>
+    </form>
+  </main>
+  <script src="/login.js" type="module"></script>
+</body>
+</html>

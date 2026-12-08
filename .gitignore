@@ -161,3 +161,7 @@ vite.config.ts.timestamp-*
 *.db-shm
 *.db-wal
 net_sensor/build/
+
+# Lantern secrets created on first local run (next to the database)
+ingest.token
+initial-admin-password.txt
