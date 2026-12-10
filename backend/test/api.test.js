@@ -1,45 +1,14 @@
 // End to end over HTTP: starts the real server on a temporary database and config copy.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, cpSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { startServer, client as makeClient } from "./helpers.js";
 
-const backend = join(dirname(fileURLToPath(import.meta.url)), "..");
-const dir = mkdtempSync(join(tmpdir(), "lantern-test-"));
-const PORT = 18000 + Math.floor(Math.random() * 2000);
-const B = `http://127.0.0.1:${PORT}`;
-let server;
-
-before(async () => {
-  cpSync(join(backend, "..", "config"), join(dir, "config"), { recursive: true });
-  server = spawn(process.execPath, ["server.js"], { cwd: backend, stdio: "ignore", env: { ...process.env, PORT: String(PORT),
-    LANTERN_DB: join(dir, "lantern.db"), LANTERN_CONFIG_DIR: join(dir, "config"), LANTERN_DEMO: "0",
-    LANTERN_ADMIN_PASSWORD: "admin-password-1", LLM_BASE_URL: "", LANTERN_UPSTREAM: "" } });
-  for (let i = 0; i < 100; i++) {
-    try { if ((await fetch(B + "/health")).ok) return; } catch {}
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error("server did not start");
-});
-after(() => { server?.kill(); rmSync(dir, { recursive: true, force: true }); });
-
-// A tiny client that keeps the session cookie.
-function client() {
-  let cookie = "";
-  return async (method, path, body, headers = {}) => {
-    const r = await fetch(B + path, { method, redirect: "manual",
-      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}), ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body) });
-    const set = r.headers.get("set-cookie");
-    if (set) cookie = set.split(";")[0];
-    const text = await r.text();
-    let data; try { data = JSON.parse(text); } catch { data = text; }
-    return { status: r.status, data, location: r.headers.get("location") };
-  };
-}
+let srv, B, dir;
+before(async () => { srv = await startServer(); B = srv.base; dir = srv.dir; });
+after(() => srv?.stop());
+const client = () => makeClient(B);
 
 test("nothing is open without signing in", async () => {
   const c = client();
@@ -115,7 +84,15 @@ test("the policy page saves valid changes and keeps the YAML comments", async ()
   assert.match(yaml, /Contoso/);
   assert.match(yaml, /# Greek social security number/);                              // comments survive
 
-  const stale = await admin("PUT", "/api/settings", { base_version: s.version, policy: {} });
+  // A domain list saved from the page keeps the comment on an item that stays.
+  const cats = { ...s.indicators.categories, chat_ui: [...s.indicators.categories.chat_ui, "chat.mistral.ai"] };
+  const v2 = await admin("PUT", "/api/settings", { base_version: ok.data.version, indicators: { ...s.indicators, categories: cats } });
+  assert.equal(v2.status, 200, JSON.stringify(v2.data));
+  const ind = readFileSync(join(dir, "config", "indicators.yaml"), "utf8");
+  assert.match(ind, /deepseek\.com\s+# www\. and the landing page/);
+  assert.match(ind, /chat\.mistral\.ai/);
+
+  const stale = await admin("PUT", "/api/settings", { base_version: s.version, policy: {} });   // an old version
   assert.equal(stale.status, 409);
   const tried = await admin("POST", "/api/settings/try", { text: "Email Contoso", model: "gpt-4o-mini", policy: {} });
   assert.equal(tried.data.redacted, "Email [CLIENT-1]");

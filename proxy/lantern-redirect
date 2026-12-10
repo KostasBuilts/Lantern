@@ -1,0 +1,9 @@
+#!/bin/sh
+# Squid url_rewrite helper. Squid hands it only requests Lantern's policy refuses (url_rewrite_access
+# selects them), so it always answers with a redirect to Lantern's "blocked" page. Squid answers a
+# redirected CONNECT in plain text, instead of opening TLS to show an error the device can't verify.
+base="${LANTERN_PUBLIC_URL:-http://localhost:8080}/blocked.html"
+while read -r url rest; do
+  host=$(printf '%s' "$url" | sed -e 's|^[a-z]*://||' -e 's|[/:].*$||' -e 's|[^A-Za-z0-9.-]||g')
+  echo "OK status=302 url=$base?host=$host"
+done

@@ -104,9 +104,14 @@ export function isSanctioned(host) {
 
 export const config = state;
 
+// Called after every successful reload (a hand edit or a save on the Policy page).
+const listeners = [];
+export const onConfigReload = (fn) => listeners.push(fn);
+
 export function reloadConfig() {
   try {
     loadConfig();
+    for (const fn of listeners) try { fn(); } catch (e) { console.error("[config] after reload:", e.message); }
     return true;
   } catch (err) {
     state.error = { file: err.file || "config", message: err.detail || err.message, at: new Date().toISOString() };

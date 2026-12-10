@@ -99,6 +99,17 @@ export function initDb() {
       detail TEXT
     );
     CREATE INDEX IF NOT EXISTS ix_audit_ts ON audit(ts);
+
+    -- Hosts the proxy treats specially, beyond the category lists: blocked (quarantined automatically
+    -- or by an analyst) or allowed (released by an analyst).
+    CREATE TABLE IF NOT EXISTS proxy_hosts (
+      host    TEXT PRIMARY KEY,
+      status  TEXT NOT NULL,                    -- blocked | allowed
+      source  TEXT NOT NULL,                    -- auto | <username>
+      reason  TEXT,
+      created TEXT NOT NULL,
+      updated TEXT NOT NULL
+    );
   `);
   // Databases created before team/risk existed: add the columns (fails harmlessly if present).
   for (const sql of ["ALTER TABLE events ADD COLUMN team TEXT", "ALTER TABLE events ADD COLUMN risk INTEGER DEFAULT 0",

@@ -4,6 +4,7 @@ import { config, matchDomain, isSanctioned, identify } from "./config.js";
 import { toolRisk, severityFor } from "./risk.js";
 import { db, stmts } from "./db.js";
 import { publish } from "./bus.js";
+import { blockedAtProxy, quarantine, enforcing } from "./proxy-lists.js";
 
 // Map an event (per Doc 0 schema) to { tier, class } using rules + config.
 function classify(ev) {
@@ -12,6 +13,10 @@ function classify(ev) {
   const host = d.sni || d.qname || d.dst || null;
 
   if (host && isSanctioned(host)) return { tier: "allow", cls: "sanctioned" };
+  // The proxy refused this connection (it logged it, or the sensor saw the attempt): nothing was sent.
+  // (Not a "flow" or an upload: those prove data did flow, so they are reported as such.)
+  if (ev.kind === "proxy_block" || ((ev.kind === "dns" || (ev.kind === "tls" && !d.up_bytes)) && blockedAtProxy(host)))
+    return { tier: "block", cls: "shadow_domain", proxyBlocked: true };
 
   switch (ev.kind) {
     case "local_ai":
@@ -83,14 +88,14 @@ export function appName(ev) {
 }
 
 // Which kinds represent a usable "AI app" for the inventory (USB egress is not an app).
-const APP_KINDS = new Set(["dns", "tls", "flow", "local_ai", "file_open", "prompt"]);
+const APP_KINDS = new Set(["dns", "tls", "flow", "local_ai", "file_open", "prompt", "proxy_block"]);
 
 // Process one validated event: classify, persist, update inventory, maybe alert.
 export function processEvent(ev) {
   const id = identify(ev.user);
   const user = id.user, team = id.team !== "unassigned" ? id.team : (ev.team || id.team);
   ev = { ...ev, user };
-  const { tier, cls } = classify(ev);
+  const { tier, cls, proxyBlocked } = classify(ev);
   const action = tier;                                  // tier name == action name here
   const detailJson = JSON.stringify(ev.detail || {});
   const score = ev.detail?.stream_score ?? ev.score ?? 0;
@@ -101,16 +106,18 @@ export function processEvent(ev) {
   // (github, slack, a CDN) is not shadow AI and must not pollute the list.
   const host = ev.detail?.sni || ev.detail?.qname || ev.detail?.dst;
   const isPrompt = ev.kind === "prompt";
-  const approvedModel = Boolean(ev.detail?.decision?.approved);
+  const approvedModel = Boolean(ev.detail?.decision?.approved) && !ev.detail?.inspected;   // inspected sites aren't "approved models"
   const sanctioned = (host && isSanctioned(host)) || (isPrompt && approvedModel) ? 1 : 0;
   const known = ev.detail?.matched_category || matchDomain(host);
   const isLocal = ev.kind === "local_ai" || ev.kind === "file_open";
   const category = known
     || (isLocal ? "local" : null)
     || (isPrompt ? (approvedModel ? "approved_model" : "unapproved_model") : null)
-    || (cls === "high_stream" ? "unknown_ai" : null);   // found by streaming behaviour
+    || (cls === "high_stream" || proxyBlocked ? "unknown_ai" : null);   // found by streaming behaviour
   const isAiApp = APP_KINDS.has(ev.kind) && (known || sanctioned || isLocal
-    || isPrompt || cls === "high_stream");
+    || isPrompt || cls === "high_stream" || proxyBlocked);
+  // A service found only by its streaming pattern: the proxy blocks it from now on, until an analyst decides.
+  const quarantined = cls === "high_stream" && !known && host && quarantine(host, `Streaming pattern, score ${Number(score).toFixed(2)}`);
   const risk = riskOf(ev, cls, category);
   const severity = severityFor(risk);
 
@@ -121,7 +128,9 @@ export function processEvent(ev) {
     stmts().upsertApp.run({ name: appName(ev), category, sanctioned, ts: ev.ts });
 
   let alert = null;
-  const reason = action !== "allow" ? reasonText(ev, cls) : null;
+  const reason = action === "allow" ? null
+    : proxyBlocked ? `Blocked at the proxy: ${host}`
+    : reasonText(ev, cls) + (quarantined && enforcing() ? " (now blocked at the proxy until an analyst releases it)" : "");
   // One alert per (user, app, reason) per dedup window: a browser tab opens many connections.
   const since = new Date(Date.parse(ev.ts) - (config.policy.dedup_window_seconds ?? 300) * 1000).toISOString();
   if (reason && !stmts().recentAlert.get(ev.user, appName(ev), reason, since)) {

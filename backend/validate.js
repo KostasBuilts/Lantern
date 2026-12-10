@@ -133,6 +133,32 @@ export function validateSettings(input = {}) {
   if ("category_risk" in p) policy.category_risk = scoreMap("category_risk", p.category_risk, (k) => CAT_KEY.test(k),
     "categories are lowercase words joined by _, like chat_ui");
 
+  // ---- the egress proxy ----
+  if ("proxy" in p) {
+    const x = p.proxy;
+    if (!isObj(x)) err("proxy", "must have mode, block, inspect, quarantine_unknown_ai and uploads");
+    else {
+      const out = {};
+      const known = isObj(ind.categories) ? Object.keys(ind.categories) : null;   // checked when the domain lists are known
+      if ("mode" in x) { if (!["monitor", "enforce"].includes(x.mode)) err("proxy.mode", "must be monitor or enforce"); else out.mode = x.mode; }
+      for (const k of ["block", "inspect"]) {
+        if (!(k in x)) continue;
+        if (!Array.isArray(x[k])) { err(`proxy.${k}`, "must be a list of categories"); continue; }
+        const bad = x[k].filter((c) => !CAT_KEY.test(String(c)) || (known && !known.includes(c)));
+        if (bad.length) err(`proxy.${k}`, `${bad.join(", ")}: not a category of AI services`);
+        else out[k] = [...new Set(x[k])];
+      }
+      const both = (out.block || []).filter((c) => (out.inspect || []).includes(c));
+      if (both.length) err("proxy", `${both.join(", ")} can't be both blocked and inspected`);
+      if ("quarantine_unknown_ai" in x) {
+        if (typeof x.quarantine_unknown_ai !== "boolean") err("proxy.quarantine_unknown_ai", "must be true or false");
+        else out.quarantine_unknown_ai = x.quarantine_unknown_ai;
+      }
+      if ("uploads" in x) { if (!["block", "allow"].includes(x.uploads)) err("proxy.uploads", "must be block or allow"); else out.uploads = x.uploads; }
+      policy.proxy = out;
+    }
+  }
+
   // ---- AI domains (indicators.yaml) ----
   if ("categories" in ind) {
     if (!isObj(ind.categories)) err("categories", "must group domains by category, like chat_ui: [chatgpt.com]");

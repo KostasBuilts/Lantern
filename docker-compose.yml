@@ -9,6 +9,8 @@ services:
       - ./config:/app/config         # the Policy page saves here; hand edits on the host are hot-reloaded too
       - lantern-data:/data           # database, and the first admin password until it is changed
       - lantern-secrets:/secrets     # the sensor's ingest token, shared with the sensor
+      - lantern-proxy-lists:/proxy-lists   # what the proxy blocks and inspects (written here, read by squid)
+      - lantern-proxy-ca:/proxy-ca:ro      # the proxy's public inspection certificate, offered for download
     environment:
       # Sign-in. First start: an "admin" account is created. Without LANTERN_ADMIN_PASSWORD a temporary
       # password is printed in the log (docker compose logs backend) and must be changed at first sign-in.
@@ -17,6 +19,9 @@ services:
       LANTERN_COOKIE_SECURE: ${LANTERN_COOKIE_SECURE:-0}   # 1 when users reach Lantern over HTTPS
       LANTERN_TRUST_PROXY: ${LANTERN_TRUST_PROXY:-}        # e.g. 1 behind one reverse proxy (TLS)
       LANTERN_INGEST_TOKEN_FILE: /secrets/ingest.token     # created on first start; the sensor reads it
+      LANTERN_PROXY_LISTS_DIR: /proxy-lists
+      LANTERN_PROXY_CA_CERT: /proxy-ca/lantern-ca.crt
+      LANTERN_PUBLIC_URL: ${LANTERN_PUBLIC_URL:-http://localhost:8080}   # named in block messages: "use the AI Gateway at ..."
       # Risk LLM: local Ollama by default, so inspected prompts never leave the machine.
       # Any OpenAI-compatible API works (set these in .env, see .env.example).
       LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
@@ -54,12 +59,21 @@ services:
         condition: service_healthy
     restart: "no"
 
-  squid:                             # the egress proxy every employee must use
-    image: ubuntu/squid:6.10-24.10_edge
+  squid:                             # the egress proxy every employee must use; Lantern decides what it blocks and inspects
+    build: ./proxy
+    init: true
     ports:
       - "3128:3128"
     volumes:
       - ./config/squid.conf:/etc/squid/squid.conf:ro
+      - lantern-proxy-lists:/proxy-lists:ro
+      - lantern-proxy-ca:/proxy-ca         # the public certificate, for the dashboard
+      - lantern-proxy-key:/etc/squid/ca    # the certificate's private key: only the proxy has it
+    environment:
+      LANTERN_PUBLIC_URL: ${LANTERN_PUBLIC_URL:-http://localhost:8080}   # refused AI services redirect to its "blocked" page
+    depends_on:
+      backend:
+        condition: service_healthy         # Squid sends inspection requests and refusals to the backend
     extra_hosts:
       - "host.docker.internal:host-gateway"   # optional: reach a service running on the host machine
     restart: unless-stopped
@@ -87,6 +101,7 @@ services:
     depends_on:
       squid:
         condition: service_started
+        restart: true                      # shares the proxy's network: restart with it
       backend:
         condition: service_healthy
     restart: unless-stopped
@@ -94,4 +109,7 @@ services:
 volumes:
   lantern-data:
   lantern-secrets:
+  lantern-proxy-lists:
+  lantern-proxy-ca:
+  lantern-proxy-key:
   ollama-models:

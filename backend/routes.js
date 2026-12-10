@@ -7,6 +7,7 @@ import { toolRisk, llmStatus } from "./risk.js";
 import { chatStatus } from "./gateway.js";
 import { addClient, clientCount } from "./bus.js";
 import { requireRole } from "./auth.js";
+import { blockedAtProxy, inspectedAtProxy } from "./proxy-lists.js";
 
 export const api = Router();
 
@@ -71,7 +72,10 @@ api.get("/timeseries", (req, res) => {
 api.get("/apps", (req, res) => {
   const apps = db.prepare(`SELECT a.name, a.category, a.sanctioned, a.first_seen, MAX(e.ts) last_seen, COUNT(*) event_count
                            FROM apps a JOIN events e ON e.app=a.name WHERE e.ts>=? GROUP BY a.name`).all(sinceOf(req));
-  for (const a of apps) a.risk = toolRisk(a.category, a.sanctioned);
+  for (const a of apps) {
+    a.risk = toolRisk(a.category, a.sanctioned);
+    a.proxy = blockedAtProxy(a.name) ? "blocked" : inspectedAtProxy(a.name) ? "inspected" : null;   // what the proxy does now
+  }
   res.json(apps.sort((a, b) => b.risk - a.risk || b.event_count - a.event_count));
 });
 

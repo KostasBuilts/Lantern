@@ -104,6 +104,34 @@
           </div>
         </section>
 
+        <section class="card" id="proxySection">
+          <div class="head"><h2>At the proxy</h2></div>
+          <p class="help">All web traffic goes through the company proxy. Choose what happens to each kind of AI service
+            <b>before anything is sent</b>. <b>Block</b>: the connection is refused. <b>Inspect</b>: the service can be used, but
+            Lantern checks every request first and removes or stops sensitive data. <b>Allow</b>: only reported.</p>
+          <div class="fields two">
+            <div class="field" data-path="proxy.mode"></div>
+            <div class="field" data-path="proxy.uploads"></div>
+          </div>
+          <div class="field" id="proxyCats"></div>
+          <div class="err" data-err="proxy"></div>
+          <div class="field" data-path="proxy.quarantine_unknown_ai"></div>
+          <div class="ca-box" id="caBox"></div>
+        </section>
+
+        <section class="card">
+          <div class="head"><h2>Services blocked or allowed one by one</h2><span class="muted small">saved at once</span></div>
+          <p class="help">Services found only by their traffic pattern are blocked here automatically (when quarantine is on).
+            Allow one if it is legitimate, or block any other host by name.</p>
+          <div id="proxyHosts"></div>
+          <form class="inline-form" id="hostForm">
+            <label class="sr-only" for="hostInput">Host to block</label>
+            <input id="hostInput" placeholder="host to block, e.g. llm.example.net" maxlength="253" autocapitalize="none" spellcheck="false" />
+            <button class="ghost-btn" type="submit">Block</button>
+          </form>
+          <p class="err" id="hostErr" role="alert"></p>
+        </section>
+
         <section class="card">
           <div class="head"><h2>Risk rating of AI tools</h2></div>
           <p class="help">The rating shown in the dashboard's AI app inventory, by kind of tool.</p>

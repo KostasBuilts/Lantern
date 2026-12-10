@@ -3,8 +3,10 @@
 Employees paste code, contracts and client data into public AI tools every day, and IT usually doesn't know.
 Lantern **finds the AI tools in use**, **catches sensitive data before it reaches an AI service**, and
 **enforces a policy (allow, warn, redact or block)** with a small **local LLM** that judges each prompt's risk
-and explains its decision. All employee web traffic goes through a **Squid egress proxy**, where a passive sensor
-spots AI use, including AI services that no blocklist knows about.
+and explains its decision. All employee web traffic goes through a **Squid egress proxy** that Lantern drives:
+it **refuses AI services the policy blocks before anything is sent**, blocks an unknown AI service as soon as its
+traffic pattern gives it away, and can **check every request to an allowed AI service inline**, removing sensitive
+values before they leave. A passive sensor spots AI use, including AI services that no blocklist knows about.
 
 Everything is behind sign-in: people use a password, programs use a personal API key, and the network sensor
 uses its own token. Admins change the policy on a **Policy page** instead of editing YAML.
@@ -42,6 +44,7 @@ the GenAI risk model is answering (green) or decisions are falling back to the r
 | `LANTERN_ADMIN_USER`, `LANTERN_ADMIN_PASSWORD` | The first admin account (default user `admin`, temporary password in the log) |
 | `LANTERN_COOKIE_SECURE=1`, `LANTERN_TRUST_PROXY=1` | When people reach Lantern over HTTPS through a reverse proxy |
 | `LANTERN_SESSION_HOURS` | How long a sign-in lasts (default 12) |
+| `LANTERN_PUBLIC_URL` | The address people use to open Lantern; the proxy's *blocked* page and block messages link to its AI Gateway |
 
 Keys go only in `.env`, which is git-ignored.
 
@@ -52,13 +55,14 @@ Keys go only in `.env`, which is git-ignored.
    you see the action, the risk score and the LLM's explanation, plus exactly what was sent on to the model. For example,
    the IBAN is replaced by `[IBAN-1]`. Allowed messages get a real answer, streamed from the model.
 2. Switch the model to one marked *not approved* and send the same prompt: the risk goes up and the action becomes stricter.
-3. **Detect a known AI tool at the proxy.** Keep the dashboard (**http://localhost:8080**) open. In a terminal on the
+3. **Stop a known AI tool at the proxy.** Keep the dashboard (**http://localhost:8080**) open. In a terminal on the
    machine that runs Docker, send a request through the proxy, the way an employee's browser would:
    ```sh
-   curl -sS -o /dev/null -w 'HTTP %{http_code}\n' -x http://localhost:3128 https://chatgpt.com
+   curl -sS -o /dev/null -x http://localhost:3128 https://chatgpt.com
    ```
-   It prints an HTTP status (whatever chatgpt.com answers; any code is fine). Within a second, **Live alerts** shows
-   *Shadow AI domain chatgpt.com*. This needs internet access.
+   It prints `CONNECT tunnel failed, response 302`: the proxy refused the connection (chat websites are blocked by the
+   default policy) and nothing was sent, not even the start of a TLS connection. A browser would be sent to Lantern's
+   *This AI service is blocked* page. Within a second, **Live alerts** shows *Blocked at the proxy: chatgpt.com*.
 4. **Detect an AI service that no list knows, by its traffic alone.** `docker compose up` also started `fake-llm`, a small
    HTTPS server ([`scripts/fake_llm.py`](scripts/fake_llm.py)) that streams its reply token by token, as chat AIs do.
    It is not on any list of AI domains. Send it a prompt through the proxy:
@@ -66,15 +70,19 @@ Keys go only in `.env`, which is git-ignored.
    curl -sSk -x http://localhost:3128 https://fake-llm:8443 -d '{"prompt": "Summarise our Q3 sales numbers"}'
    ```
    You should see 80 lines like `data: {"token": "word0 "}` arrive over about 3 seconds. About 2 seconds after the
-   last one, **Live alerts** shows *LLM streaming pattern to fake-llm (score 1.00)*, and `fake-llm` appears in the
-   **AI app inventory** as an unknown AI. The traffic is encrypted end to end: the sensor never sees the words, only the
-   rhythm of the packets (a request, then many small packets at a steady pace).
+   last one, **Live alerts** shows *LLM streaming pattern to fake-llm (score 1.00) (now blocked at the proxy until an
+   analyst releases it)*, and `fake-llm` appears in the **AI app inventory** as an unknown AI, tagged *blocked*.
+   The traffic is encrypted end to end: the sensor never sees the words, only the rhythm of the packets (a request,
+   then many small packets at a steady pace). **Run the same command again**: now it prints
+   `CONNECT tunnel failed, response 302`. The service is quarantined; release it on the **Policy** page under
+   *Services blocked or allowed one by one*.
    (`-x` sends the request through the proxy, `-k` accepts the fake server's self-signed certificate, `-sS` hides the
    progress bar but still shows errors.)
 
    | If you see | It means | Fix |
    |---|---|---|
    | `CONNECT tunnel failed, response 503` | The proxy can't reach `fake-llm` | `docker compose up -d fake-llm`, then `docker compose logs fake-llm` should say `fake LLM on port 8443` |
+   | `CONNECT tunnel failed, response 302` the first time | `fake-llm` is already quarantined from an earlier run | Policy page → *Services blocked or allowed one by one* → **Forget** |
    | `CONNECT tunnel failed, response 403` | The proxy refused your address: it only serves private networks | Run curl on the machine that runs Docker, with `localhost` as above |
    | `Failed to connect to localhost port 3128` | The proxy isn't running | `docker compose up -d squid sensor` |
    | No new alert when you run it again | One alert per user, app and reason every 5 minutes (`dedup_window_seconds` in `config/policy.yaml`) | Each run still appears under **Recent events** |
@@ -91,6 +99,7 @@ Keys go only in `.env`, which is git-ignored.
 | **Discover AI tools in use, approved or not** | All employee traffic goes through a **Squid proxy**. A passive sensor (C++) in the proxy's network reads each `CONNECT` destination and recognises the *prompt → streamed reply* traffic pattern of LLMs, even to unknown servers and without decrypting anything. Everything goes into an **AI tool inventory with risk ratings**. |
 | **Detect sensitive data before it reaches an AI service** | An OpenAI-compatible **AI gateway**. Checksum-validated detectors find IBANs, cards (Luhn), Greek AMKA and AFM, API keys and private keys; pattern detectors find phone numbers, emails, street addresses, company names and **people's names** in Greek, Greeklish and English (see [Name redaction](#name-redaction)), plus the client and project names an admin lists. A **local LLM** classifies the context (client data, confidential, personal data, source code, credentials, prompt injection). |
 | **Enforce a policy: allow, warn, redact, block** | Risk 0–100, then an action, using thresholds in [`config/policy.yaml`](config/policy.yaml). Redact removes the detected values and forwards the prompt; block stops it at the gateway. Every decision includes an explanation for the user and the analyst. |
+| **Stop it before it leaves** | Lantern drives the proxy. Blocked kinds of AI service are refused before the TLS connection starts. A service found only by its traffic pattern is blocked for everyone from then on (quarantine). Allowed services can be **inspected**: the proxy decrypts only them, and Lantern checks each request inline (ICAP), removing names, IDs and keys or stopping the request. Works for browsers, command-line tools and apps alike. See [At the proxy](#at-the-proxy-block-quarantine-inspect). |
 | **Bonus: prompt injection** | Rule patterns plus the LLM's own `prompt_injection` category, both blocked. |
 | **Risk & policy model** | A **Policy page** edits thresholds, approved models, names to protect, risk scores and AI domains, validates every value, lets you try a prompt before saving, and keeps a change history. It writes plain YAML (keeping its comments), so hand edits still work. A synthetic employee directory maps IP addresses and users to teams. |
 | **Access control** | Sign-in for every page and API, with three roles (user, analyst, admin), personal API keys for the gateway, a token for the sensor, and an activity log. See [Sign-in and roles](#sign-in-and-roles). |
@@ -101,7 +110,7 @@ Keys go only in `.env`, which is git-ignored.
 flowchart LR
   B[Employee browsers] -->|all web traffic| Q
   subgraph proxy[Egress proxy]
-    Q[Squid :3128<br/>no TLS interception] -->|HTTPS tunnels| N[Internet / AI services]
+    Q[Squid :3128<br/>blocks and inspects as Lantern says] -->|HTTPS tunnels| N[Internet / AI services]
     S[net_sensor<br/>C++ / libpcap<br/>CONNECT target, stream pattern]
   end
   U[Employee or app] -->|OpenAI API call| G
@@ -114,13 +123,16 @@ flowchart LR
     D --> A[read APIs + live updates]
   end
   S -->|NDJSON events| I
+  Q -->|ICAP: each request to an inspected service| G
+  E -->|block and inspect lists, quarantine| Q
   G -->|allowed / redacted| M[Approved model]
   A --> W[Dashboard]
 ```
 
 | Part | Path |
 |---|---|
-| Egress proxy: Squid (Canonical's `ubuntu/squid` image), config in `config/squid.conf` | `config/squid.conf` |
+| Egress proxy: Squid 6 with TLS support (Debian `squid-openssl`), its inspection certificate and list reloading | `proxy/`, `config/squid.conf` |
+| The proxy's lists, quarantine, inline inspection (ICAP), refusal log | `backend/proxy-lists.js`, `backend/proxy.js` |
 | Network sensor: C++17, libpcap, OpenSSL, JA4 fingerprints; shares the proxy's network namespace | `net_sensor/` |
 | Backend: Node 22, Express, built-in SQLite, live updates over Server-Sent Events (SSE) | `backend/` |
 | Risk decision + LLM client | `backend/risk.js` |
@@ -145,12 +157,46 @@ flowchart LR
 
 ### Detection at the proxy
 
-Employees must use the Squid proxy. Squid does **no TLS interception**: each HTTPS request is a `CONNECT host:443`
-tunnel, so the content stays encrypted end to end. The sensor shares Squid's network and watches every employee ↔ proxy
+Employees must use the Squid proxy. Except for the services you choose to inspect, Squid does **no TLS interception**:
+each HTTPS request is a `CONNECT host:443` tunnel, so the content stays encrypted end to end. The sensor shares Squid's network and watches every employee ↔ proxy
 connection. It takes the destination from the `CONNECT` request, falling back to the TLS site name (SNI), and spots LLM use **by behaviour**: a client request followed
 by a burst of small, regularly spaced server records (one per token) is scored per reply. That catches
 self-hosted or unknown AI endpoints that no domain list contains. It also flags large uploads to AI services.
 The same sensor can also run on a network tap or mirror port (`-i IFACE`), where it additionally reads DNS and QUIC.
+
+## At the proxy: block, quarantine, inspect
+
+Seeing AI traffic on the network is often too late: by the time a reply streams back, the prompt has left.
+So the proxy acts *before* anything is sent. On the **Policy** page, under **At the proxy**, each kind of AI service gets
+one of three choices:
+
+| Choice | What happens | Needs |
+|---|---|---|
+| **Block** | The proxy refuses the connection: nothing is sent, not even the TLS handshake. Browsers land on Lantern's *This AI service is blocked* page, which points to the AI Gateway. | Nothing |
+| **Inspect** | The proxy decrypts traffic to that service only. Lantern checks every request inline before it is sent on: harmless requests pass, names, IBANs and other values are replaced by tags, and requests with keys, card numbers or prompt injection are stopped with an explanation. Files Lantern can't read are stopped (or allowed, as set). | Devices must trust the Lantern certificate (below) |
+| **Allow** | Only reported, as before. | Nothing |
+
+- **Quarantine.** A service found only by its traffic pattern (an AI no list knows) is blocked for everyone as soon as
+  it is seen. Its first conversation can't be stopped, because it is recognised by its reply; every later one is.
+  Analysts release it, or block any other host by hand, under *Services blocked or allowed one by one*.
+- **Monitor mode** reports what would be blocked or changed, without doing it. Use it for a trial before enforcing.
+- **It covers everything that uses the proxy**: every browser, command-line tools such as `curl` and Python scripts,
+  and desktop apps. Nothing to install on the devices, apart from the certificate if you use *Inspect*.
+- **If Lantern is down**, the proxy keeps enforcing the last lists it received, and requests to inspected services fail
+  instead of going out unchecked.
+- Changes apply within about two seconds of saving. Blocked attempts appear on the dashboard (*Blocked at the proxy*),
+  and inspected requests appear as prompts from the proxy, with the decision and a redacted preview.
+
+**The inspection certificate.** On first start the proxy creates its own certificate authority. Download the public
+certificate on the Policy page (or `docker compose exec backend cat /proxy-ca/lantern-ca.crt`) and install it as a
+trusted root on company devices with your device management (Intune, Jamf, Group Policy), **before** setting any
+service to *Inspect*: devices without it see certificate errors on inspected services. The private key never leaves the
+proxy's own volume. Apps that pin their certificates (some mobile and desktop apps) don't work through inspection;
+block their services or allow them instead.
+
+**Before you inspect.** Decrypting employees' traffic to AI services is monitoring of their communications. In the EU
+(and Greece) that needs a data-protection impact assessment and clear notice to employees, and may need the works
+council or staff representatives. Inspect only the services you have decided to allow, and keep the retention period short.
 
 ## Sign-in and roles
 
@@ -232,6 +278,9 @@ validation, and sign-in, roles, API keys and policy saving over HTTP.
 ## Limitations
 
 - The proxy must be **mandatory**: the firewall should block direct outbound traffic, including UDP 443 (QUIC), so browsers fall back to the proxy.
+- Inspection reads ordinary web requests. Traffic inside WebSocket connections passes uninspected; block services
+  that send prompts that way, or allow them.
+- The first conversation with an AI service that no list knows can't be stopped: it is recognised by its reply.
 - The sensor sees **an IP address, not a person**: the directory maps known IPs to users. Squid proxy authentication would give real usernames.
 - Connections from the Docker host itself show Docker's gateway IP; clients on the LAN keep their own IP addresses.
 - Chat history lives in the browser tab. Each turn, the rules scan the whole conversation, but the risk LLM judges only the newest message (earlier ones were judged when they were sent).
@@ -245,6 +294,8 @@ validation, and sign-in, roles, API keys and policy saving over HTTP.
 1. Put Lantern behind a reverse proxy with HTTPS, and set `LANTERN_COOKIE_SECURE=1` and `LANTERN_TRUST_PROXY=1`.
 2. Sign in as `admin`, choose a strong password, and add people on the **Users** page with the least role they need.
 3. Make the proxy mandatory (see the first limitation above) and set `LANTERN_DEMO=0` for an empty start.
+   Set `LANTERN_PUBLIC_URL` to the address people use for Lantern, so the *blocked* page and messages point to it.
+   Start the proxy in **Monitor** mode for a week, then switch to **Enforce**.
 4. Back up the `lantern-data` volume (database) and the `config` folder (policy).
 5. Set `retention_days` on the Policy page to what your data-protection rules allow (default 90).
 

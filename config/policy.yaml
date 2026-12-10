@@ -58,6 +58,14 @@ approved_models:                 # models employees may use through the gateway
   - llama3.1
   - qwen2.5
 
+# ---- the egress proxy (Squid): stop AI use before anything is sent ----
+proxy:
+  mode: enforce                  # monitor: only report what would happen | enforce: block and inspect as below
+  block: [chat_ui, api, aggregator]   # AI service categories refused at the proxy (approved services never are)
+  inspect: []                    # categories decrypted and checked prompt by prompt instead (devices must trust the Lantern certificate)
+  quarantine_unknown_ai: true    # block a service found by its traffic pattern until an analyst releases it
+  uploads: block                 # at inspected services: files and content Lantern can't read (block | allow)
+
 # ---- AI tool inventory risk ratings (0-100), by indicator category ----
 category_risk:
   chat_ui: 45
@@ -85,4 +93,4 @@ tiers:                           # network/endpoint event class -> recommended a
 override_allowed: [redact, warn]    # user may proceed after a typed justification
 
 # Policy version. Bump when rules change so agents can tell they are stale.
-version: 3
+version: 4

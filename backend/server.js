@@ -4,7 +4,7 @@
 import express from "express";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { loadConfig, watchConfig, config } from "./config.js";
+import { loadConfig, watchConfig, onConfigReload, config } from "./config.js";
 import { initDb, prepare, purgeOld } from "./db.js";
 import { seedDemo } from "./demo.js";
 import { llmEnabled, assess } from "./risk.js";
@@ -14,6 +14,8 @@ import { gateway, warmUpstream } from "./gateway.js";
 import { auth, authenticate, requireRole, requireIngestToken, guardPage, ensureAdmin, ingestToken, pruneFailures } from "./auth.js";
 import { accounts } from "./accounts.js";
 import { settings } from "./settings.js";
+import { syncProxyLists } from "./proxy-lists.js";
+import { proxyApi, startIcap, startProxyLog } from "./proxy.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8080;
@@ -25,6 +27,8 @@ prepare();
 await ensureAdmin();
 ingestToken();
 await seedDemo();
+syncProxyLists();                                  // what Squid blocks and inspects, from the policy
+onConfigReload(syncProxyLists);
 // Load the model now (and retry while it is still downloading) so the first real prompt is fast.
 const warmUp = () => assess("warm-up").then((r) => (r ? console.log("[llm] model ready") : setTimeout(warmUp, 30_000)));
 if (llmEnabled()) warmUp();
@@ -62,6 +66,7 @@ app.use(express.json({ limit: "4mb" }));
 app.use(authenticate);
 app.use("/auth", auth);
 app.use("/api/settings", settings);
+app.use("/api/proxy", proxyApi);
 app.use("/api", accounts);
 app.use("/api", api);
 app.use("/gateway", requireRole("user"), gateway);
@@ -81,5 +86,7 @@ app.listen(PORT, () => {
   console.log(`  dashboard   http://localhost:${PORT}/            (sign in; analysts and admins)`);
   console.log(`  gateway     http://localhost:${PORT}/gateway.html  (API: /gateway/v1/chat/completions, with an API key)`);
   console.log(`  ingest      POST http://localhost:${PORT}/ingest   (NDJSON, Authorization: Bearer <ingest token>)`);
+  startIcap();
+  startProxyLog();
   console.log(`  risk LLM    ${llmEnabled() ? `${process.env.LLM_MODEL || "qwen2.5:3b"} at ${process.env.LLM_BASE_URL}` : "off (rules only); set LLM_BASE_URL"}`);
 });

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blocked by company policy — Lantern</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='13' r='6' fill='%23e8833a'/%3E%3C/svg%3E" />
+</head>
+<body class="login-page">
+  <main class="login-wrap blocked-wrap">
+    <div class="card login-card">
+      <h1>This AI service is blocked</h1>
+      <p>Company policy does not allow <b id="host">this AI service</b>. Nothing was sent to it.</p>
+      <p>Use the company <b>AI Gateway</b> instead: it works with approved models, and it removes client data,
+        personal data and keys before anything leaves the company.</p>
+      <a class="primary-btn" href="/gateway.html">Open the AI Gateway</a>
+      <p class="muted small">Think this service should be allowed? Ask your security team. Lantern</p>
+    </div>
+  </main>
+  <script src="/blocked.js" type="module"></script>
+</body>
+</html>

@@ -16,7 +16,7 @@ const YAML_OUT = { flowCollectionPadding: false };   // [Acme, Globex], as peopl
 
 const POLICY_KEYS = ["risk_actions", "injection_action", "unapproved_model_bonus", "data_risk", "llm_category_risk",
   "approved_models", "sensitive_terms", "allowed_terms", "stream_score_threshold", "dedup_window_seconds",
-  "risk_window_hours", "risk_at_risk", "retention_days", "category_risk"];
+  "risk_window_hours", "risk_at_risk", "retention_days", "category_risk", "proxy"];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 
 function current(req) {
@@ -42,9 +42,12 @@ function applyTo(doc, path, value) {
     return;
   }
   if (Array.isArray(value)) {
-    const seq = doc.createNode(value);
-    seq.flow = isSeq(node) ? node.flow && value.join(", ").length < 70 : value.join(", ").length < 70;
-    if (isSeq(node)) { node.items = seq.items; node.flow = seq.flow; } else doc.setIn(path, seq);
+    const flow = value.join(", ").length < 70 && (!isSeq(node) || node.flow);
+    if (!isSeq(node)) { const seq = doc.createNode(value); seq.flow = flow; doc.setIn(path, seq); return; }
+    // Keep the items that stay, with their comments ("- deepseek.com   # the landing page too"); add the new ones.
+    const kept = new Map(node.items.filter(isScalar).map((n) => [String(n.value), n]));
+    node.items = value.map((v) => kept.get(String(v)) ?? doc.createNode(v));
+    node.flow = flow;
     return;
   }
   if (isScalar(node)) node.value = value; else doc.setIn(path, value);

@@ -187,7 +187,9 @@ async function loadApps() {
     tb.append(el("tr", {}, [
       el("td", {}, el("span", { class: "kindtag", text: a.name })),
       el("td", {}, el("span", { class: "tag cat", text: a.category || "—" })),
-      el("td", {}, a.sanctioned ? el("span", { class: "tag ok", text: "Sanctioned" }) : el("span", { class: "tag shadow", text: "Shadow" })),
+      el("td", {}, [a.sanctioned ? el("span", { class: "tag ok", text: "Sanctioned" }) : el("span", { class: "tag shadow", text: "Shadow" }),
+        a.proxy ? el("span", { class: "tag " + (a.proxy === "blocked" ? "blocked" : "inspected"),
+          title: a.proxy === "blocked" ? "The proxy refuses it" : "The proxy checks every request to it", text: a.proxy }) : ""]),
       el("td", { class: "num" }, el("span", { class: "risk-cell" }, [
         el("span", { class: "meter" }, el("span", { style: `width:${a.risk}%;background:${riskColor(a.risk)}` })),
         el("span", { class: "rv", text: String(a.risk) })])),

@@ -249,6 +249,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .tag.shadow { color: var(--serious); border-color: color-mix(in srgb, var(--serious) 40%, var(--border)); }
 .tag.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, var(--border)); }
 .tag.cat { color: var(--muted); }
+.tag.blocked { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 40%, var(--border)); margin-left: 4px; }
+.tag.inspected { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, var(--border)); margin-left: 4px; }
 .kindtag { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
 .user-cell { display: inline-flex; align-items: center; gap: 8px; }
 .avatar {
@@ -481,3 +483,16 @@ main.users { display: grid; gap: var(--gap); }
 .cell-input { width: 130px; padding: 4px 8px !important; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 @media (max-width: 760px) { .user-menu .who { display: none; } }
+
+.blocked-wrap { width: min(520px, 100%); }
+.blocked-wrap p { margin: 4px 0 8px; color: var(--ink-2); }
+.blocked-wrap .primary-btn { text-align: center; text-decoration: none; margin: 6px 0; }
+
+/* policy page: the proxy */
+table.choices th.choice, table.choices td.choice { text-align: center; width: 80px; }
+table.choices input[type="radio"] { width: 16px; height: 16px; accent-color: var(--amber); cursor: pointer; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); font-weight: 600; cursor: pointer; margin-top: 8px; }
+label.check input { width: 16px; height: 16px; accent-color: var(--amber); }
+.ca-box { margin-top: 12px; }
+.ca-box .help { margin: 6px 0 0; }
+#proxyCats > label { font-size: 12.5px; color: var(--ink-2); font-weight: 600; margin-top: 12px; }

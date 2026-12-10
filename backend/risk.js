@@ -103,13 +103,16 @@ export const verdictOf = (d) => ({ action: d.action, risk: d.risk, category: d.c
 // opts.rulesOnly: skip the LLM (fast draft check while the user types).
 // opts.llmText: what the LLM classifies (the newest message); the rules always scan the whole text.
 // opts.policy: a draft policy to decide with (the policy editor's "try it"); default: the live one.
+// opts.approved: override the approved-model check (a site an admin allowed under inspection).
+// opts.minConf: ignore weaker findings (text from unknown request fields is noisier).
 export async function decidePrompt(text, model, opts = {}) {
   const pol = opts.policy || config.policy;
+  const minConf = opts.minConf ?? 0.5;
   const redactor = createRedactor(text, { policy: pol });       // one scan of the whole conversation
-  const hits = redactor.hits.filter((h) => h.confidence >= 0.5);
+  const hits = redactor.hits.filter((h) => h.confidence >= minConf);
   const types = summarise(hits);
-  const redacted = redactor(text).text;
-  const approved = isApprovedModel(model, pol);
+  const redacted = redactor(text, minConf).text;
+  const approved = opts.approved ?? isApprovedModel(model, pol);
 
   const dataRisk = Math.max(0, ...types.map((t) => pol.data_risk?.[t.type] ?? 50));
   const ruleInjection = INJECTION.test(text);
@@ -138,5 +141,5 @@ export async function decidePrompt(text, model, opts = {}) {
   const explanation = llm?.explanation || (ruleWhy ? ruleWhy[0].toUpperCase() + ruleWhy.slice(1) + "." : "No sensitive data found.");
 
   return { action, risk, category, injection, approved, explanation, rule_reasons: ruleWhy,
-    assessed_by: llm ? `rules + ${llm.by}` : "rules", hits: types, redacted, redactor };
+    assessed_by: llm ? `rules + ${llm.by}` : "rules", hits: types, redacted, redactor, minConf };
 }
